@@ -6,15 +6,31 @@ import logging
 import os
 import unicodedata
 from typing import List, Dict, Generator, Any, Optional
-from config import Config, ErrorMessages
+from urllib.parse import urlsplit, urlunsplit
+from config import Config
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def ollama_url(api_url: str, endpoint: str) -> str:
+    """Native Ollama URL (e.g. /api/chat) on the same server as the configured URL."""
+    parts = urlsplit(api_url or "http://localhost:11434")
+    path = parts.path.rstrip("/")
+    for suffix in ("/v1/chat/completions", "/api/chat", "/api/generate", "/v1"):
+        if path.endswith(suffix):
+            path = path[: -len(suffix)]
+            break
+    return urlunsplit((parts.scheme, parts.netloc, path + endpoint, parts.query, ""))
+
+
 class ChatClient:
     """Universal chat client that auto-detects and adapts to any API provider"""
+
+    FINAL_STEP_SETTINGS = {"max_tokens": 400, "temperature": 0.5}
+    fixed_sampling = False   # the model rejects temperature and top_p
+    token_floor = 0          # smallest token limit for a model that thinks before answering
 
     def __init__(self, model: Optional[str] = None):
         self.api_url = Config.API_URL
@@ -26,6 +42,8 @@ class ChatClient:
         self._provider_config = None
         self._detected_provider = None
         self.is_final_step = False  # Add flag for final step handling
+        self.num_ctx = Config.OLLAMA_NUM_CTX
+        self.last_call: Dict[str, Any] = {}  # what happened in the latest request, for logs
 
     def _get_effective_api_key(self) -> str:
         """Get the effective API key, prioritizing dynamically set key"""
@@ -266,10 +284,50 @@ class ChatClient:
         return self._provider_config
 
     def _build_payload(
-        self, messages: List[Dict[str, str]], stream: bool = False
+        self, messages: List[Dict[str, str]], stream: bool = False,
+        overrides: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Request payload; `overrides` (temperature, max_tokens) apply to this call only"""
+        payload = self._provider_payload(messages, stream)
+        ollama = "options" in payload
+        limit = "num_predict" if ollama else "max_tokens"
+        target = payload["options"] if ollama else payload
+        if self.token_floor and target.get(limit) is not None:
+            target[limit] = max(target[limit], self.token_floor)
+        for key, value in (overrides or {}).items():
+            if value is None:
+                continue
+            if ollama:
+                payload["options"]["num_predict" if key == "max_tokens" else key] = value
+            else:
+                payload[key] = value
+        if self.fixed_sampling:
+            payload.pop("temperature", None)
+            payload.pop("top_p", None)
+        elif self._detected_provider == "anthropic" and "temperature" in payload:
+            payload.pop("top_p", None)   # Claude accepts only one of the two
+        return payload
+
+    def request_params(self, final_step: bool = False,
+                       overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """The generation settings a request would really be sent with"""
+        before, self.is_final_step = self.is_final_step, final_step
+        try:
+            payload = self._build_payload([], overrides=overrides)
+        finally:
+            self.is_final_step = before
+        options = payload.get("options", payload)
+        return {"temperature": options.get("temperature"), "top_p": options.get("top_p"),
+                "max_tokens": options.get("num_predict", options.get("max_tokens"))}
+
+    def _provider_payload(
+        self, messages: List[Dict[str, str]], stream: bool
     ) -> Dict[str, Any]:
         """Build request payload based on detected provider"""
         config = self._detect_provider()
+
+        if self.is_ollama():
+            return self._build_ollama_payload(messages, stream)
 
         # Handle Anthropic differently - it requires system message as separate param
         if config.get("payload_style") == "anthropic":
@@ -284,8 +342,7 @@ class ChatClient:
 
         # ADJUST TOKEN LIMIT FOR FINAL STEPS (8-9 lines)
         if hasattr(self, "is_final_step") and self.is_final_step:
-            payload["max_tokens"] = 400  # Increased for better completion
-            payload["temperature"] = 0.5  # Balanced creativity
+            payload.update(self.FINAL_STEP_SETTINGS)
         else:
             # OpenAI-style parameters (default)
             payload.update(
@@ -299,6 +356,156 @@ class ChatClient:
                 payload["max_tokens"] = 1024  # Ensure complete responses for Gemini
 
         return payload
+
+    def is_ollama(self) -> bool:
+        self._detect_provider()
+        return self._detected_provider == "ollama"
+
+    def request_url(self) -> str:
+        """Ollama is called on its native /api/chat, the only endpoint that accepts num_ctx."""
+        return ollama_url(self.api_url, "/api/chat") if self.is_ollama() else self.api_url
+
+    def _build_ollama_payload(
+        self, messages: List[Dict[str, str]], stream: bool
+    ) -> Dict[str, Any]:
+        """Native Ollama payload: generation settings live inside "options"."""
+        if self.is_final_step:
+            settings = self.FINAL_STEP_SETTINGS
+        else:
+            settings = self.ai_settings
+        options = {
+            "num_ctx": self.num_ctx,
+            # Ollama's /v1 endpoint used 1.0 for unset values; keep that behaviour
+            "temperature": 1.0 if settings.get("temperature") is None else settings["temperature"],
+            "top_p": 1.0 if settings.get("top_p") is None else settings["top_p"],
+        }
+        if settings.get("max_tokens") is not None:
+            options["num_predict"] = settings["max_tokens"]
+        return {"model": self.model, "messages": messages, "stream": stream, "options": options}
+
+    # ---- record of each request ----------------------------------------
+
+    def _start_call(self, payload: Dict[str, Any], streamed: bool) -> None:
+        options = payload.get("options", payload)
+        params = {
+            "temperature": options.get("temperature"),
+            "top_p": options.get("top_p"),
+            "max_tokens": options.get("num_predict", options.get("max_tokens")),
+            "num_ctx": options.get("num_ctx"),
+        }
+        self.last_call = {
+            "provider": self._detected_provider,
+            "model": self.model,
+            "api_url": self.request_url(),
+            "streamed": streamed,
+            "params": params,
+            "final_step_override": dict(params, streamed=streamed) if self.is_final_step else None,
+            "finish_reason": None,
+            "prompt_tokens": None,
+            "completion_tokens": None,
+            "response_model": None,
+            "load_time_s": None,
+            "loaded_num_ctx": None,
+            "loaded_models": None,
+            "response_time_s": None,
+            "app_text": "",        # text this app put in place of (or after) the model's text
+            "error": None,
+            "empty_reply": False,
+            "warnings": [],
+            "_started": time.monotonic(),
+        }
+
+    def _app_text(self, text: str, error: Optional[str] = None) -> str:
+        """Mark text as written by the app, not by the model."""
+        self.last_call["app_text"] = self.last_call.get("app_text", "") + text
+        if error:
+            self.last_call["error"] = self.last_call.get("error") or error
+        return text
+
+    def _record_response(self, data: Any) -> None:
+        """Collect finish reason, token counts and model name from any response format."""
+        if not isinstance(data, dict) or not self.last_call:
+            return
+        message = data.get("message") if isinstance(data.get("message"), dict) else {}
+        choices = data.get("choices") or [{}]
+        first = choices[0] if isinstance(choices[0], dict) else {}
+        delta = data.get("delta") if isinstance(data.get("delta"), dict) else {}
+        usage = (data.get("usage") or message.get("usage")
+                 or (data.get("x_groq") or {}).get("usage") or {})
+
+        found = {
+            "finish_reason": (first.get("finish_reason") or data.get("done_reason")
+                              or data.get("stop_reason") or delta.get("stop_reason")),
+            "prompt_tokens": data.get("prompt_eval_count", usage.get("prompt_tokens",
+                                                                     usage.get("input_tokens"))),
+            "completion_tokens": data.get("eval_count", usage.get("completion_tokens",
+                                                                  usage.get("output_tokens"))),
+            "response_model": data.get("model") or message.get("model"),
+        }
+        if data.get("load_duration") is not None:
+            found["load_time_s"] = round(data["load_duration"] / 1e9, 3)
+        for key, value in found.items():
+            if value is not None:
+                self.last_call[key] = value
+
+    def _finish_call(self) -> None:
+        if "_started" not in self.last_call:
+            return
+        self.last_call["response_time_s"] = round(
+            time.monotonic() - self.last_call.pop("_started"), 3)
+        if self._detected_provider == "ollama":
+            self._record_ollama_state()
+
+    def _record_ollama_state(self) -> None:
+        """Which models are loaded, with what context size; warn when the context fills up."""
+        try:
+            response = requests.get(ollama_url(self.api_url, "/api/ps"), timeout=5)
+            models = response.json().get("models", [])
+            self.last_call["loaded_models"] = [m.get("name") for m in models]
+            wanted = self.model if ":" in self.model else f"{self.model}:latest"
+            for m in models:
+                if m.get("name") in (self.model, wanted):
+                    self.last_call["loaded_num_ctx"] = m.get("context_length")
+        except Exception as e:
+            logger.info(f"Could not read Ollama state: {e}")
+
+        requested = self.last_call["params"]["num_ctx"]
+        limit = self.last_call["loaded_num_ctx"] or requested
+        used = self.last_call["prompt_tokens"]
+        if self.last_call["loaded_num_ctx"] and self.last_call["loaded_num_ctx"] != requested:
+            self._warn(f"{self.model}: requested num_ctx {requested}, "
+                       f"Ollama loaded {self.last_call['loaded_num_ctx']}")
+        if used and limit and used >= Config.CONTEXT_WARNING_RATIO * limit:
+            self._warn(f"{self.model}: prompt used {used} of {limit} context tokens "
+                       f"({used / limit:.0%}); older text may soon be cut off")
+
+    def _warn(self, text: str) -> None:
+        self.last_call["warnings"].append(text)
+        logger.warning(text)
+
+    def _parse_ollama_stream(self, response: requests.Response):
+        """Native Ollama streaming: one JSON object per line, the last one has done=true."""
+        done = False
+        for raw_line in response.iter_lines(decode_unicode=False):
+            if not raw_line:
+                continue
+            try:
+                data = json.loads(raw_line.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if data.get("error"):
+                message = f"Request failed: {data['error']}"
+                yield self._app_text(message, error=message)
+                return
+            content = (data.get("message") or {}).get("content", "")
+            if content:
+                yield content
+            if data.get("done"):
+                done = True
+                self._record_response(data)
+        if not done:
+            message = "Request failed: the stream ended before the reply was complete"
+            yield self._app_text(message, error=message)
 
     def _build_anthropic_payload(
         self, messages: List[Dict[str, str]], stream: bool, config: Dict[str, Any]
@@ -331,8 +538,7 @@ class ChatClient:
 
         # ADJUST TOKEN LIMIT FOR FINAL STEPS
         if hasattr(self, "is_final_step") and self.is_final_step:
-            payload["max_tokens"] = 400
-            payload["temperature"] = 0.5
+            payload.update(self.FINAL_STEP_SETTINGS)
         else:
             # Apply AI settings
             if self.ai_settings.get("max_tokens") is not None:
@@ -357,9 +563,7 @@ class ChatClient:
         if effective_api_key and config.get("auth_header"):
             auth_format = config.get("auth_format", "{}")
             headers[config["auth_header"]] = auth_format.format(effective_api_key)
-            logger.info(
-                f"Added auth header: {config['auth_header']} with key: {effective_api_key[:10]}..."
-            )
+            logger.info(f"Added auth header: {config['auth_header']}")
 
         # Anthropic requires version header
         if self._detected_provider == "anthropic":
@@ -369,6 +573,7 @@ class ChatClient:
 
     def chat_streaming(self, messages: List[Dict[str, str]]) -> Generator[str, None, None]:
         """Streaming chat with robust final step handling and emergency logging"""
+        self.last_call = {}
         try:
             # For final steps, use non-streaming to get complete response
             if self.is_final_step:
@@ -392,9 +597,9 @@ class ChatClient:
 
                 else:
                     logger.error("Non-streaming returned empty result for final step")
-                    fallback = "The story concludes with a sense of resolution and completion."
+                    fallback = "Error: the model sent an empty final reply"
 
-                    yield fallback
+                    yield self._app_text(fallback, error="Empty final reply")
 
                 logger.info("=== FINAL STEP CHAT_STREAMING END ===")
                 return
@@ -403,15 +608,17 @@ class ChatClient:
             logger.info("=== REGULAR STREAMING START ===")
             payload = self._build_payload(messages, stream=True)
             headers = self._build_headers()
+            url = self.request_url()
+            self._start_call(payload, streamed=True)
 
-            logger.info(f"Making streaming request to: {self.api_url}")
+            logger.info(f"Making streaming request to: {url}")
             logger.info(f"Provider: {self._detected_provider}")
             logger.info(f"Stream payload: {payload.get('stream', 'not set')}")
 
             response = None
             try:
                 response = requests.post(
-                    self.api_url,
+                    url,
                     json=payload,
                     headers=headers,
                     stream=True,
@@ -423,21 +630,25 @@ class ChatClient:
                 logger.error(f"Streaming request exception: {e}")
                 logger.info("Falling back to non-streaming approach")
                 payload["stream"] = False
+                self.last_call["streamed"] = False
                 try:
                     response = requests.post(
-                        self.api_url, json=payload, headers=headers, timeout=self.timeout
+                        url, json=payload, headers=headers, timeout=self.timeout
                     )
                     response.raise_for_status()
                     logger.info(f"Fallback request successful: HTTP {response.status_code}")
                 except Exception as fallback_error:
                     logger.error(f"Fallback request also failed: {fallback_error}")
-                    yield f"Error: Both streaming and non-streaming requests failed"
+                    yield self._app_text(f"Error: Both streaming and non-streaming requests failed",
+                                         error=self._describe_error(fallback_error))
+                    self._finish_call()
                     return
 
             if response.status_code != 200:
                 error_msg = f"HTTP {response.status_code}: {response.text[:200]}"
                 logger.error(error_msg)
-                yield error_msg
+                yield self._app_text(error_msg, error=error_msg)
+                self._finish_call()
                 return
 
             full_content = ""
@@ -445,7 +656,9 @@ class ChatClient:
 
             if payload.get("stream"):
                 logger.info("Processing streaming response...")
-                for content_chunk in self._parse_stream_response_simple(response):
+                parse = (self._parse_ollama_stream if self.is_ollama()
+                         else self._parse_stream_response_simple)
+                for content_chunk in parse(response):
                     if content_chunk:
                         chunk_count += 1
                         full_content += content_chunk
@@ -455,11 +668,15 @@ class ChatClient:
                 logger.info("Processing non-streaming response...")
                 try:
                     result = response.json()
-                    content = (
-                        result.get("choices", [{}])[0]
-                        .get("message", {})
-                        .get("content", "")
-                    )
+                    self._record_response(result)
+                    if self.is_ollama():
+                        content = (result.get("message") or {}).get("content", "")
+                    else:
+                        content = (
+                            result.get("choices", [{}])[0]
+                            .get("message", {})
+                            .get("content", "")
+                        )
                     if content:
                         full_content = content
                         logger.info(f"Non-streaming content: {len(content)} chars")
@@ -468,22 +685,33 @@ class ChatClient:
                         logger.warning("No content found in non-streaming response")
                 except (json.JSONDecodeError, KeyError, IndexError) as e:
                     logger.error(f"Error parsing response: {e}")
-                    yield f"Error parsing response: {e}"
+                    message = f"Error parsing response: {e}"
+                    yield self._app_text(message, error=message)
 
             logger.info(f"Regular streaming complete. Total chunks: {chunk_count}, total chars: {len(full_content)}")
 
             if not full_content.strip():
                 logger.warning("Empty response received, using fallback")
-                fallback_msg = "The GM seems silent... but the adventure continues!"
-                yield fallback_msg
+                fallback_msg = "Error: the model sent an empty reply"
+                self.last_call["empty_reply"] = True
+                yield self._app_text(fallback_msg, error="Empty reply")
 
+            self._finish_call()
             logger.info("=== REGULAR STREAMING END ===")
 
         except Exception as e:
             logger.error(f"Critical streaming error: {e}")
             logger.error(f"Error type: {type(e).__name__}")
             logger.error(f"Error args: {e.args}")
-            yield f"Request failed: {str(e)}"
+            message = f"Request failed: {str(e)}"
+            yield self._app_text(message, error=message)
+            self._finish_call()
+
+    @staticmethod
+    def _describe_error(error: Exception) -> str:
+        """Exception text plus the server's explanation, if it sent one."""
+        body = getattr(getattr(error, "response", None), "text", "") or ""
+        return f"{error} {body[:300]}".strip()
 
     def _parse_stream_response_simple(self, response: requests.Response):
         """Simplified stream parsing to avoid encoding issues"""
@@ -518,6 +746,7 @@ class ChatClient:
 
         try:
             data = json.loads(json_str)
+            self._record_response(data)
 
             # Handle Anthropic streaming format specifically
             if is_anthropic:
@@ -568,27 +797,34 @@ class ChatClient:
 
         return ""
 
-    def chat(self, messages: List[Dict[str, str]]) -> str:
-        """Non-streaming chat completion with enhanced final step handling"""
+    def chat(self, messages: List[Dict[str, str]],
+             overrides: Optional[Dict[str, Any]] = None) -> str:
+        """Non-streaming chat completion with enhanced final step handling.
+        `overrides` (temperature, max_tokens) apply to this call only."""
+        self.last_call = {}
         try:
-            payload = self._build_payload(messages, stream=False)
+            payload = self._build_payload(messages, stream=False, overrides=overrides)
             headers = self._build_headers()
 
-            logger.info(f"Making non-streaming request to: {self.api_url}")
+            url = self.request_url()
+            self._start_call(payload, streamed=False)
+            logger.info(f"Making non-streaming request to: {url}")
             if self.is_final_step:
                 logger.info("This is a final step non-streaming request")
                 logger.info(f"Payload max_tokens: {payload.get('max_tokens', 'not set')}")
                 logger.info(f"Payload temperature: {payload.get('temperature', 'not set')}")
 
             response = requests.post(
-                self.api_url, json=payload, headers=headers, timeout=self.timeout
+                url, json=payload, headers=headers, timeout=self.timeout
             )
 
             if response.status_code != 200:
                 logger.error(f"HTTP {response.status_code}: {response.text[:200]}")
-                return f"Error: HTTP {response.status_code}"
+                message = f"Error: HTTP {response.status_code}"
+                return self._failed(message, f"{message} {response.text[:300]}")
 
             result = response.json()
+            self._record_response(result)
             logger.info(f"Received response JSON keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
 
             # Handle Anthropic non-streaming response format
@@ -601,9 +837,11 @@ class ChatClient:
                             text = block.get("text", "")
                             if text:
                                 logger.info(f"Extracted Anthropic content: {len(text)} chars")
+                                self._finish_call()
                                 return text.strip()
                 logger.error(f"Could not extract Anthropic content from: {result}")
-                return "Error: Could not extract content from Anthropic response"
+                self.last_call["empty_reply"] = isinstance(result.get("content"), list)
+                return self._failed("Error: Could not extract content from Anthropic response")
 
             # Try multiple paths to extract content for OpenAI-compatible APIs
             content_paths = [
@@ -612,6 +850,13 @@ class ChatClient:
                 ["response"],
                 ["completion"],
             ]
+
+            # A reply with no text (e.g. all tokens spent on reasoning) is empty, not broken
+            choices = result.get("choices")
+            first = choices[0] if isinstance(choices, list) and choices else result
+            message = first.get("message") if isinstance(first, dict) else None
+            if isinstance(message, dict) and not message.get("content"):
+                self.last_call["empty_reply"] = True
 
             for path in content_paths:
                 try:
@@ -629,18 +874,27 @@ class ChatClient:
                             value = None
                             break
 
+                    if value == "":
+                        self.last_call["empty_reply"] = True
                     if value and isinstance(value, str):
                         logger.info(f"Successfully extracted content using path {path}: {len(value)} chars")
+                        self._finish_call()
                         return value.strip()
                 except (KeyError, IndexError, TypeError):
                     continue
 
             logger.error(f"Could not extract content from response: {result}")
-            return "Error: Could not extract content from response"
+            return self._failed("Error: Could not extract content from response")
 
         except Exception as e:
             logger.error(f"Non-streaming error: {e}")
-            return f"Request failed: {str(e)}"
+            return self._failed(f"Request failed: {str(e)}")
+
+    def _failed(self, message: str, detail: Optional[str] = None) -> str:
+        """Close the record of a failed request and return the app's error text."""
+        self._app_text(message, error=detail or message)
+        self._finish_call()
+        return message
 
     def test_connection(self) -> Dict[str, Any]:
         """Test API connection with auto-detection"""
@@ -649,9 +903,8 @@ class ChatClient:
             test_messages = [{"role": "user", "content": "Hi"}]
 
             # Build test payload with minimal tokens
-            test_payload = self._build_payload(test_messages, stream=False)
-            if "max_tokens" in test_payload:
-                test_payload["max_tokens"] = 5
+            test_payload = self._build_payload(test_messages, stream=False,
+                                               overrides={"max_tokens": 5})
 
             headers = self._build_headers()
 
@@ -661,7 +914,7 @@ class ChatClient:
             )
 
             response = requests.post(
-                self.api_url, json=test_payload, headers=headers, timeout=10
+                self.request_url(), json=test_payload, headers=headers, timeout=self.timeout
             )
 
             if response.status_code == 200:
@@ -702,17 +955,3 @@ class ChatClient:
                 "error": str(e),
                 "detected_provider": self._detected_provider,
             }
-
-    def get_client_info(self) -> Dict[str, Any]:
-        """Get comprehensive client information"""
-        config = self._detect_provider()
-        return {
-            "api_url": self.api_url,
-            "model": self.model,
-            "detected_provider": self._detected_provider,
-            "explicit_provider": self.api_provider,
-            "timeout": self.timeout,
-            "has_api_key": bool(self._get_effective_api_key()),
-            "ai_settings": self.ai_settings,
-            "provider_config": config,
-        }

@@ -43,6 +43,26 @@ Begin each adventure by setting an intriguing scene and providing 4 options."""
 You are playing as a brave adventurer seeking fortune and glory."""
 
     @classmethod
+    def final_step_path(cls) -> str:
+        """The file in PROMPTS_DIR, or the one shipped next to this module."""
+        path = os.path.join(Config.PROMPTS_DIR, Config.FINAL_STEP_PROMPT_FILE)
+        if os.path.exists(path):
+            return path
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            Config.FINAL_STEP_PROMPT_FILE)
+
+    @classmethod
+    def load_final_step_prompt(cls) -> str:
+        """The one instruction the app adds: it makes the GM end the game at the
+        last step. There is no built-in copy: a missing or empty file is an error."""
+        path = cls.final_step_path()
+        with open(path, "r", encoding="utf-8") as f:
+            content = f.read().strip()
+        if not content:
+            raise ValueError(f"{path} is empty")
+        return content
+
+    @classmethod
     def load_all_prompts(cls) -> Tuple[str, str]:
         """Load GM and player prompts from files or return defaults"""
         gm_prompt = cls.load_gm_prompt()
@@ -80,78 +100,3 @@ You are playing as a brave adventurer seeking fortune and glory."""
             print(f"Warning: Could not load player prompt from file: {e}")
 
         return cls.DEFAULT_PLAYER_PROMPT
-
-    @classmethod
-    def save_prompt(cls, content: str, prompt_type: str) -> bool:
-        """Save a prompt to file"""
-        try:
-            # Ensure prompts directory exists
-            os.makedirs(Config.PROMPTS_DIR, exist_ok=True)
-
-            if prompt_type.lower() == "gm":
-                filename = Config.GM_PROMPT_FILE
-            elif prompt_type.lower() == "player":
-                filename = Config.PLAYER_PROMPT_FILE
-            else:
-                raise ValueError(f"Unknown prompt type: {prompt_type}")
-
-            file_path = os.path.join(Config.PROMPTS_DIR, filename)
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write(content)
-
-            print(f"Prompt saved to {file_path}")
-            return True
-
-        except Exception as e:
-            print(f"Error saving prompt: {e}")
-            return False
-
-    @classmethod
-    def create_default_files(cls) -> bool:
-        """Create default prompt files if they don't exist"""
-        try:
-            # Ensure directory exists
-            os.makedirs(Config.PROMPTS_DIR, exist_ok=True)
-
-            # Create GM prompt file if it doesn't exist
-            gm_path = os.path.join(Config.PROMPTS_DIR, Config.GM_PROMPT_FILE)
-            if not os.path.exists(gm_path):
-                with open(gm_path, "w", encoding="utf-8") as f:
-                    f.write(cls.DEFAULT_GM_PROMPT)
-                print(f"Created default GM prompt: {gm_path}")
-
-            # Create player prompt file if it doesn't exist
-            player_path = os.path.join(Config.PROMPTS_DIR, Config.PLAYER_PROMPT_FILE)
-            if not os.path.exists(player_path):
-                with open(player_path, "w", encoding="utf-8") as f:
-                    f.write(cls.DEFAULT_PLAYER_PROMPT)
-                print(f"Created default player prompt: {player_path}")
-
-            return True
-
-        except Exception as e:
-            print(f"Error creating default prompt files: {e}")
-            return False
-
-    @classmethod
-    def get_prompt_info(cls) -> dict:
-        """Get information about available prompts"""
-        gm_path = os.path.join(Config.PROMPTS_DIR, Config.GM_PROMPT_FILE)
-        player_path = os.path.join(Config.PROMPTS_DIR, Config.PLAYER_PROMPT_FILE)
-
-        return {
-            "gm_prompt": {
-                "file_path": gm_path,
-                "exists": os.path.exists(gm_path),
-                "size": os.path.getsize(gm_path) if os.path.exists(gm_path) else 0,
-                "using_default": not os.path.exists(gm_path),
-            },
-            "player_prompt": {
-                "file_path": player_path,
-                "exists": os.path.exists(player_path),
-                "size": (
-                    os.path.getsize(player_path) if os.path.exists(player_path) else 0
-                ),
-                "using_default": not os.path.exists(player_path),
-            },
-        }

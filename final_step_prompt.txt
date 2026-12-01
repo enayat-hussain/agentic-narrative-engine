@@ -1,0 +1,5 @@
+I choose option {choice}.
+
+FINAL STEP - Write exactly 8-9 lines to conclude the story.
+
+Based on choice {choice}, provide a complete and satisfying ending that wraps up the adventure. NO numbered options. Keep it to approximately 8-9 lines total.

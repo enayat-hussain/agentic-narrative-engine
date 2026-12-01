@@ -1,119 +1,23 @@
 """Flask-based RPG Chatbot Application"""
+import atexit
 import json
 import time
+from contextlib import closing
+from datetime import datetime
 import requests as http_requests
 from flask import Flask, render_template, request, jsonify, Response, stream_with_context
 from config import Config
-from game_logic import GameState, ConversationFormatter
-from chatbot import ChatClient
-from prompts import PromptManager
+from game_logic import ConversationFormatter
+from providers import PROVIDERS, get_provider_config, same_family_warning
+from session_log import Redactor, close_unfinished
+from sessions import MAX_STEPS, create_game, gm_settings, number, player_settings
 
 app = Flask(__name__)
 
 # Store game states per session (in production, use proper session management)
 game_sessions = {}
 
-
-def get_provider_config(provider_name: str) -> dict:
-    """Get configuration for a specific provider"""
-    provider_configs = {
-        "OpenAI (GPT)": {
-            "api_url": "https://api.openai.com/v1/chat/completions",
-            "default_model": "gpt-4o-mini",
-            "models": ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini"],
-            "requires_key": True,
-            "provider": "openai",
-            "timeout": (10, 60),
-        },
-        "Anthropic (Claude)": {
-            "api_url": "https://api.anthropic.com/v1/messages",
-            "default_model": "claude-haiku-5-5",
-            "models": [
-                "claude-haiku-5-5",
-                "claude-sonnet-5-5",
-                "claude-opus-5-5",
-            ],
-            "requires_key": True,
-            "provider": "anthropic",
-            "timeout": (10, 60),
-        },
-        "Google (Gemini)": {
-            "api_url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-            "default_model": "gemini-2.5-flash",
-            "models": [
-                "gemini-2.5-flash",
-                "gemini-2.5-flash-lite",
-                "gemini-2.5-pro",
-            ],
-            "requires_key": True,
-            "provider": "gemini",
-            "timeout": (10, 60),
-        },
-        "DeepSeek": {
-            "api_url": "https://api.deepseek.com/chat/completions",
-            "default_model": "deepseek-chat",
-            "models": ["deepseek-chat", "deepseek-reasoner"],
-            "requires_key": True,
-            "provider": "deepseek",
-            "timeout": (10, 120),
-        },
-        "Ollama (Local)": {
-            "api_url": "http://localhost:11434/v1/chat/completions",
-            "default_model": "llama3.1",
-            "models": [
-                "llama3.1",
-                "llama3.2",
-                "mistral",
-                "gemma:2b",
-            ],
-            "requires_key": False,
-            "provider": "ollama",
-            "timeout": (10, 300),  # local models can be slow on first load
-        },
-        "Groq": {
-    "api_url": "https://api.groq.com/openai/v1/chat/completions",
-    "default_model": "llama-3.1-8b-instant",
-    "models": [
-        "llama-3.1-8b-instant",
-        "llama-3.3-70b-versatile",
-        "openai/gpt-oss-20b",
-        "openai/gpt-oss-120b",
-    ],
-    "requires_key": True,
-    "provider": "groq",
-    "timeout": (10, 60),
-},
-        "LM Studio": {
-            "api_url": "http://localhost:1234/v1/chat/completions",
-            "default_model": "local-model",
-            "models": ["local-model"],
-            "requires_key": False,
-            "provider": "lmstudio",
-            "timeout": (10, 300),
-        },
-        "Custom Provider": {
-            "api_url": "",
-            "default_model": "custom-model",
-            "models": ["custom-model"],
-            "requires_key": True,
-            "provider": "custom",
-            "timeout": (10, 120),
-        },
-    }
-    return provider_configs.get(provider_name, provider_configs["Custom Provider"])
-
-
-def create_client(provider_name, model_name, api_url="", api_key=""):
-    """Create a ChatClient for the selected provider"""
-    provider_config = get_provider_config(provider_name)
-    url = api_url.strip() if api_url.strip() else provider_config["api_url"]
-
-    client = ChatClient(model=model_name)
-    client.api_url = url
-    client.api_key = api_key.strip() if api_key else ""
-    client.api_provider = provider_config["provider"]
-    client.timeout = provider_config["timeout"]
-    return client
+STEP_WAIT = 300  # seconds to wait for an interrupted request of the same session to end
 
 
 @app.route('/api/ollama/models')
@@ -135,169 +39,259 @@ def get_ollama_models():
 @app.route('/')
 def index():
     """Serve the main page"""
-    providers = [
-        "OpenAI (GPT)",
-        "Anthropic (Claude)",
-        "Google (Gemini)",
-        "DeepSeek",
-        "Ollama (Local)",
-        "Groq",
-        "LM Studio",
-        "Custom Provider",
-    ]
-    return render_template('index.html', providers=providers)
+    return render_template('index.html', providers=PROVIDERS)
 
 
 @app.route('/api/provider/<provider_name>')
 def get_provider(provider_name):
     """Get provider configuration"""
-    config = get_provider_config(provider_name)
-    return jsonify(config)
+    return jsonify(get_provider_config(provider_name))
+
+
+@app.route('/api/options')
+def get_options():
+    """Settings from .env that the page needs or may show"""
+    return jsonify({
+        'delay': Config.DEFAULT_DELAY,
+        'gm_temperature': Config.get_ai_settings().get('temperature'),
+        'player_temperature': Config.PLAYER_TEMPERATURE,
+    })
+
+
+@app.route('/api/model-family')
+def model_family_warning():
+    """Warning (or null) when the player model is from the GM model's family"""
+    return jsonify({'warning': same_family_warning(request.args.get('gm', ''),
+                                                   request.args.get('player', ''))})
+
+
+def sse(payload):
+    return f"data: {json.dumps(payload)}\n\n"
+
+
+def stream(generator):
+    return Response(stream_with_context(generator), mimetype='text/event-stream')
+
+
+def read_models(data):
+    """The `gm` and `player` objects of a request. Raises ValueError for the user."""
+    gm = gm_settings(data.get('gm'), data.get('num_ctx'))
+    return gm, player_settings(data.get('player'), gm, data.get('num_ctx'))
+
+
+def read_steps(data, default):
+    return number(data.get('max_steps'), 'Steps', 1, MAX_STEPS, default=default)
+
+
+@app.route('/api/test', methods=['POST'])
+def test_connections():
+    """Test the Game Master client and the Player client, each on its own"""
+    data = request.json
+    try:
+        gm, player = read_models(data)
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+
+    results = {}
+    for name, settings in (('gm', gm), ('player', player)):
+        redactor = Redactor([settings.api_key])
+        result = settings.client().test_connection()
+        results[name] = {
+            'connected': result['connected'],
+            'status': result['status'],
+            'model': settings.model,
+            'error': redactor.error(result.get('error', '')),
+        }
+    return jsonify(results)
+
+
+@atexit.register
+def abandon_all():
+    """On a normal server stop, record unfinished games as abandoned."""
+    for game in list(game_sessions.values()):
+        game.abandon()
+
+
+def replace_session(session_id, game):
+    old = game_sessions.get(session_id)
+    if old:
+        old.abandon()
+    game_sessions[session_id] = game
+
+
+def start_events(game, extra):
+    """Chunks of the opening scene. Returns False if it failed."""
+    with closing(game.start_game_streaming()) as parts:
+        for success, conversation, response in parts:
+            if not success:
+                yield sse({'type': 'error', 'message': response, **extra,
+                           'failed': game.status == 'failed'})
+                return False
+            yield sse({'type': 'chunk', 'content': response, **extra,
+                       'conversation': ConversationFormatter.to_gradio_format(conversation)})
+    return True
+
+
+def step_events(game, max_steps, extra):
+    """Chunks of one step. Returns False if it failed."""
+    with closing(game.take_step_streaming(max_steps=max_steps)) as parts:
+        for success, conversation, choice, response in parts:
+            if not success:
+                yield sse({'type': 'error', 'message': response, **extra,
+                           'failed': game.status == 'failed'})
+                return False
+            yield sse({'type': 'chunk', 'content': response, 'choice': choice, **extra,
+                       'conversation': ConversationFormatter.to_gradio_format(conversation)})
+    return True
 
 
 @app.route('/api/start', methods=['POST'])
 def start_game():
     """Start a new game and stream the initial response"""
     data = request.json
-    provider = data.get('provider', 'Groq')
-    model = data.get('model', 'llama-3.1-8b-instant')
-    api_key = data.get('api_key', '')
-    api_url = data.get('api_url', '')
     session_id = data.get('session_id', 'default')
+    try:
+        gm, player = read_models(data)
+        steps = read_steps(data, Config.DEFAULT_MAX_STEPS)
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
 
     def generate():
         try:
-            client = create_client(provider, model, api_url, api_key)
-            gm_prompt, player_prompt = PromptManager.load_all_prompts()
-            game = GameState(gm_prompt, player_prompt, chat_client=client)
-            game_sessions[session_id] = game
-
-            for success, conversation, response in game.start_game_streaming():
-                if success:
-                    yield f"data: {json.dumps({'type': 'chunk', 'content': response, 'conversation': ConversationFormatter.to_gradio_format(conversation)})}\n\n"
-                else:
-                    yield f"data: {json.dumps({'type': 'error', 'message': response})}\n\n"
+            game = create_game(gm, player, steps, data.get('batch_id') or None,
+                               client_session_id=session_id)
+            replace_session(session_id, game)
+            with game.lock:
+                if not (yield from start_events(game, {})):
                     return
-
-            yield f"data: {json.dumps({'type': 'done', 'step': game.step_count})}\n\n"
+            yield sse({'type': 'done', 'step': game.step_count})
 
         except Exception as e:
-            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+            yield sse({'type': 'error', 'message': str(e)})
 
-    return Response(stream_with_context(generate()), mimetype='text/event-stream')
+    return stream(generate())
 
 
 @app.route('/api/step', methods=['POST'])
 def next_step():
-    """Take the next step in the game"""
+    """Take the next step: the Player LLM chooses and the GM LLM answers.
+
+    `gm` and `player` apply from this step on; a change is recorded in the logs.
+    Without them the models of the session are kept."""
     data = request.json
     session_id = data.get('session_id', 'default')
-    max_steps = data.get('max_steps', 10)
-    provider = data.get('provider', 'Groq')
-    model = data.get('model', 'llama-3.1-8b-instant')
-    api_key = data.get('api_key', '')
-    api_url = data.get('api_url', '')
 
     game = game_sessions.get(session_id)
     if not game:
         return jsonify({'error': 'No active game. Start a new game first.'}), 400
 
+    try:
+        max_steps = read_steps(data, game.max_steps)
+        if game.status == 'failed':
+            raise ValueError(f'This run failed. {game.failure_reason} Reset to start a new one.')
+        if game.ended:
+            raise ValueError('The Player finished the game with 5. Reset to start a new one.')
+        models = read_models(data) if data.get('gm') else None
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+
     def generate():
+        if not game.lock.acquire(timeout=STEP_WAIT):
+            yield sse({'type': 'error', 'message': 'The previous step is still running.'})
+            return
         try:
-            # Update client for this step
-            client = create_client(provider, model, api_url, api_key)
-            game.chat_client = client
-
-            for success, conversation, choice, response in game.take_step_streaming(max_steps=max_steps):
-                if success:
-                    yield f"data: {json.dumps({'type': 'chunk', 'content': response, 'choice': choice, 'conversation': ConversationFormatter.to_gradio_format(conversation)})}\n\n"
-                else:
-                    yield f"data: {json.dumps({'type': 'error', 'message': response})}\n\n"
-                    return
-
-            is_complete = game.step_count >= max_steps
-            yield f"data: {json.dumps({'type': 'done', 'step': game.step_count, 'complete': is_complete})}\n\n"
+            if models:
+                game.use_clients(models[0].client(), models[1].client())
+            if (yield from step_events(game, max_steps, {})):
+                yield sse({'type': 'done', 'step': game.step_count,
+                           'complete': game.complete, 'ended': game.ended})
 
         except Exception as e:
-            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+            yield sse({'type': 'error', 'message': str(e)})
+        finally:
+            game.lock.release()
 
-    return Response(stream_with_context(generate()), mimetype='text/event-stream')
+    return stream(generate())
 
 
 @app.route('/api/autoplay', methods=['POST'])
 def autoplay():
-    """Auto-play the game. With runs > 1 the game is reset and started again
-    automatically after each finished game (no user action in between)."""
+    """Auto-play `runs` games starting at number `first_run`.
+    Each game is a new session with its own log. A failed game is reported
+    and the series goes on with the next one."""
     data = request.json
-    max_steps = data.get('max_steps', 5)
-    delay = data.get('delay', 1)
-    provider = data.get('provider', 'Groq')
-    model = data.get('model', 'llama-3.1-8b-instant')
-    api_key = data.get('api_key', '')
-    api_url = data.get('api_url', '')
+    delay = data.get('delay', Config.DEFAULT_DELAY)
     session_id = data.get('session_id', 'default')
-    runs = max(1, min(int(data.get('runs', 1) or 1), 101))   # 1 game + up to 100 repetitions
-    first_run = int(data.get('first_run', 1) or 1)
-    total_runs = int(data.get('total_runs', runs) or runs)
+    try:
+        gm, player = read_models(data)
+        max_steps = read_steps(data, 5)
+        first_run = number(data.get('first_run'), 'first_run', 1, Config.MAX_RUNS, default=1)
+        runs = number(data.get('runs'), 'Runs', 1, Config.MAX_RUNS, default=1)
+        last_run = first_run + runs - 1
+        total_runs = max(last_run, number(data.get('total_runs'), 'total_runs', 1,
+                                          Config.MAX_RUNS, default=last_run))
+        if total_runs > Config.MAX_RUNS:
+            raise ValueError(f'A batch can have at most {Config.MAX_RUNS} games')
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
 
-    def sse(payload):
-        return f"data: {json.dumps(payload)}\n\n"
+    batch_id = data.get('batch_id') or None
+    if not batch_id and total_runs > 1:
+        batch_id = 'batch-' + datetime.now().strftime('%Y%m%d-%H%M%S')
 
     def play_one_game(run_no):
         """Plays one complete game. Returns False if an error stopped it."""
-        client = create_client(provider, model, api_url, api_key)
-        gm_prompt, player_prompt = PromptManager.load_all_prompts()
-        game = GameState(gm_prompt, player_prompt, chat_client=client)   # fresh game = reset
-        game_sessions[session_id] = game
+        game = create_game(gm, player, max_steps, batch_id, client_session_id=session_id,
+                           run_number=run_no, total_runs=total_runs)      # fresh game = reset
+        replace_session(session_id, game)
+        extra = {'run': run_no}
 
-        yield sse({'type': 'run_start', 'run': run_no, 'total_runs': total_runs})
-        yield sse({'type': 'status', 'message': 'Starting adventure...', 'run': run_no})
+        with game.lock:
+            yield sse({'type': 'run_start', 'run': run_no, 'total_runs': total_runs,
+                       'batch_id': batch_id, 'warnings': game.log.data['warnings']})
+            yield sse({'type': 'status', 'message': 'Starting adventure...', 'run': run_no})
 
-        for success, conversation, response in game.start_game_streaming():
-            if not success:
-                yield sse({'type': 'error', 'message': response, 'run': run_no})
+            if not (yield from start_events(game, extra)):
                 return False
-            yield sse({'type': 'chunk', 'content': response, 'run': run_no,
-                       'conversation': ConversationFormatter.to_gradio_format(conversation)})
 
-        yield sse({'type': 'step_done', 'step': 0, 'run': run_no})
+            yield sse({'type': 'step_done', 'step': 0, 'run': run_no})
 
-        if delay > 0:
-            time.sleep(delay)
-
-        while game.step_count < max_steps:
-            yield sse({'type': 'status', 'message': f'Step {game.step_count + 1}/{max_steps}...', 'run': run_no})
-
-            for success, conversation, choice, response in game.take_step_streaming(max_steps=max_steps):
-                if not success:
-                    yield sse({'type': 'error', 'message': response, 'run': run_no})
-                    return False
-                yield sse({'type': 'chunk', 'content': response, 'choice': choice, 'run': run_no,
-                           'conversation': ConversationFormatter.to_gradio_format(conversation)})
-
-            yield sse({'type': 'step_done', 'step': game.step_count, 'run': run_no})
-
-            if game.step_count >= max_steps:
-                break
             if delay > 0:
                 time.sleep(delay)
 
-        yield sse({'type': 'run_complete', 'run': run_no, 'total_runs': total_runs, 'step': game.step_count})
+            while not game.complete:
+                yield sse({'type': 'status', 'message': f'Step {game.step_count + 1}/{max_steps}...',
+                           'run': run_no})
+
+                if not (yield from step_events(game, max_steps, extra)):
+                    return False
+
+                yield sse({'type': 'step_done', 'step': game.step_count, 'run': run_no})
+
+                if game.complete:
+                    break
+                if delay > 0:
+                    time.sleep(delay)
+
+        yield sse({'type': 'run_complete', 'run': run_no, 'total_runs': total_runs,
+                   'step': game.step_count, 'ended': game.ended})
         return True
 
     def generate():
         try:
-            for i in range(runs):
-                ok = yield from play_one_game(first_run + i)
-                if not ok:
-                    return
-                if i < runs - 1 and delay > 0:
+            failed = 0
+            for run_no in range(first_run, last_run + 1):
+                if not (yield from play_one_game(run_no)):
+                    failed += 1
+                    yield sse({'type': 'run_failed', 'run': run_no, 'total_runs': total_runs})
+                if run_no < last_run and delay > 0:
                     time.sleep(delay)
-            yield sse({'type': 'complete', 'step': max_steps, 'runs': runs})
+            yield sse({'type': 'complete', 'step': max_steps, 'runs': last_run - first_run + 1,
+                       'failed': failed})
         except Exception as e:
             yield sse({'type': 'error', 'message': str(e)})
 
-    return Response(stream_with_context(generate()), mimetype='text/event-stream')
+    return stream(generate())
 
 
 @app.route('/api/reset', methods=['POST'])
@@ -306,18 +300,20 @@ def reset_game():
     data = request.json
     session_id = data.get('session_id', 'default')
 
-    if session_id in game_sessions:
-        del game_sessions[session_id]
+    game = game_sessions.pop(session_id, None)
+    if game:
+        game.abandon()
 
     return jsonify({'status': 'reset'})
 
 
 if __name__ == '__main__':
     print("Starting Flask RPG Chatbot...")
+    close_unfinished(Config.CHAT_LOG_DIR)   # e.g. after the server was killed
     print(f"Server running at http://{Config.SERVER_HOST}:{Config.SERVER_PORT}")
     app.run(
         host=Config.SERVER_HOST,
         port=Config.SERVER_PORT,
-        debug=True,
+        debug=Config.SERVER_DEBUG,
         threaded=True
     )

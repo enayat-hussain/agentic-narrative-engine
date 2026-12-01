@@ -1,0 +1,20 @@
+{"model":"llama3.2","created_at":"2026-11-29T00:34:03.8334084Z","message":{"role":"assistant","content":"Here"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:03.8612023Z","message":{"role":"assistant","content":" are"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:03.8791877Z","message":{"role":"assistant","content":" three"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:03.891206Z","message":{"role":"assistant","content":" colours"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:03.9038985Z","message":{"role":"assistant","content":" of"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:03.9171847Z","message":{"role":"assistant","content":" a"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:03.9296913Z","message":{"role":"assistant","content":" sunset"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:03.9414506Z","message":{"role":"assistant","content":":\n\n"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:03.9543338Z","message":{"role":"assistant","content":"1"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:03.968353Z","message":{"role":"assistant","content":"."},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:03.9813941Z","message":{"role":"assistant","content":" Orange"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:03.9927047Z","message":{"role":"assistant","content":"\n"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:04.0068852Z","message":{"role":"assistant","content":"2"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:04.0198965Z","message":{"role":"assistant","content":"."},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:04.0321474Z","message":{"role":"assistant","content":" Pink"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:04.0454119Z","message":{"role":"assistant","content":"\n"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:04.057154Z","message":{"role":"assistant","content":"3"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:04.070534Z","message":{"role":"assistant","content":"."},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:04.0837181Z","message":{"role":"assistant","content":" Purple"},"done":false}
+{"model":"llama3.2","created_at":"2026-11-29T00:34:04.0968197Z","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","total_duration":4381305300,"load_duration":3929056200,"prompt_eval_count":37,"prompt_eval_cached_count":0,"prompt_eval_duration":178023000,"eval_count":20,"eval_duration":264719000}

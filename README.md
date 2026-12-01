@@ -1,129 +1,169 @@
 # AI RPG Adventure Game
 
-A real-time streaming RPG chatbot with **multi-provider support** that creates interactive text-based adventures using various AI services.
+An interactive text adventure played by **two language models**: a Game Master that tells the story and a Player that makes every choice.
 
 ![UI Preview](https://img.shields.io/badge/UI-Modern%20Dark%20Sidebar-1e1e2e?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.8+-3776ab?style=flat-square&logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-2.3-black?style=flat-square&logo=flask&logoColor=white)
 
+## How a game works
+
+| | Game Master (GM) | Player |
+|---|---|---|
+| System prompt | `gm_prompt.txt` | `rp_prompt.txt` |
+| History | its own | its own; it never sees the GM prompt |
+| Receives | `Begin.`, then the chosen number | each GM message |
+| Request | streamed, GM settings | not streamed, low temperature, small token limit |
+
+1. The GM gets `Begin.` and writes the opening scene with numbered options.
+2. The GM's message is added to the Player's history and the Player model is called.
+3. The first standalone digit 1-5 in its reply is the choice. That digit is shown as the Player's message and sent to the GM. If the raw reply differs from the digit, the log records both.
+4. If there is no such digit, the Player is asked again, up to 2 more times: *"Reply with only a single number 1-4, or 5 to finish."* If that fails too, or a model request fails, the run stops with an error in the UI and the log. No random or default choice is ever used.
+
+**5 finishes the game.** `5` is sent to the GM, which gives its feedback (rule 9 of the prompt). The run is then complete and no further turn is played, so the GM cannot restart the game. Rule 9 also asks the GM to start again, so that one feedback reply may contain a new opening; it is logged as it is.
+
+**The number of steps is a hard cap.** On the last step the GM gets the chosen number followed by the instruction in `final_step_prompt.txt`, so that it ends the story. This is the only instruction the app adds. A step is one Player choice; the opening scene is step 0.
+
 ## Features
 
-### Core Features
-* **Live Streaming**: Watch AI responses generate in real-time with proper Unicode handling
-* **Multi-Provider Support**: Works with OpenAI, Anthropic, Ollama, Groq, LM Studio, and more
-* **Dynamic Provider Switching**: Change AI providers and models during gameplay
-* **Interactive RPG**: Dynamic story with player choices and intelligent final step handling
-* **Auto-play Mode**: Watch AI vs AI gameplay with configurable delays and repeat count
-* **Cross-Platform**: Works consistently on Mac, Windows, and Linux
-* **Modern UI**: Clean, professional interface inspired by ChatGPT/Claude with dark sidebar
+* **Two independent models**: provider, model and API key for each, or one switch to use the GM's settings for the Player
+* **Connection test** for both models, each on its own
+* **Live streaming** of the Game Master's replies
+* **Manual or automatic play**: take one step at a time, or auto-play whole games, with pause and resume
+* **Several games in tabs**, each with its own settings and logs
+* **Logs for comparing models**: a `.txt` and a `.json` file per game
 
 ### Supported AI Providers
-* **OpenAI** (GPT-4, GPT-4o, GPT-3.5-turbo)
-* **Anthropic** (Claude-3.5 Sonnet, Claude-3 Haiku, Claude-3 Opus)
-* **Google** (Gemini 2.5 Flash-Lite, Gemini 2.0 Flash)
-* **DeepSeek** (DeepSeek Chat, DeepSeek Coder, DeepSeek Reasoner)
-* **Ollama** (Local: auto-detects all installed models)
-* **Groq** (Fast inference: Llama, Mixtral, Gemma models)
-* **LM Studio** (Local model server)
-* **Custom Providers** (Any OpenAI-compatible API)
+* **OpenAI** (GPT)
+* **Anthropic** (Claude)
+* **Google** (Gemini)
+* **DeepSeek**
+* **Ollama** (local)
+* **Groq**
+* **LM Studio** (local)
+* **Custom providers** (any OpenAI-compatible API)
 
 ## Quick Start
 
-### Prerequisites
-
-**Choose Your AI Provider:**
-
-**For Local AI (Recommended for beginners):**
-```bash
-# Install Ollama
-curl -fsSL https://ollama.ai/install.sh | sh
-
-# Pull a model
-ollama pull llama3.1
-
-# Start the server
-ollama serve
-```
-
-**For Cloud AI:**
-- Get API keys from OpenAI, Anthropic, Google, DeepSeek, or Groq
-- No local setup required
+You need Python and **one** of these: [Ollama](https://ollama.com/download) with local models (free, no key), or an API key from a cloud provider.
 
 ### Installation
 
-1. **Clone the Repository**
+1. **Clone the repository**
    ```bash
-   git clone https://github.com/enayat-hussain/roleplay-chatbot.git
-   cd roleplay-chatbot
+   git clone https://github.com/enayat-hussain/agentic-narrative-engine.git
+   cd agentic-narrative-engine
    ```
 
-2. **Install Dependencies**
+2. **Create a virtual environment and install the dependencies**
    ```bash
+   python -m venv .venv
+   source .venv/bin/activate        # macOS / Linux
+   .venv\Scripts\activate           # Windows
    pip install -r requirements.txt
    ```
+   On macOS use `python3` for the first command.
 
-3. **Configure Environment Variables**
+3. **For local models**, install Ollama and download the ones you want to use:
    ```bash
-   # A .env file is included with sensible defaults.
-   # Open it and fill in whichever API key(s) you need.
+   ollama pull llama3.2
+   ollama pull qwen2.5:1.5b
    ```
 
-   Key `.env` options:
+4. **For cloud models**, either paste the key into the app, or create a file named `.env` in the project folder (it is not part of the repository):
    ```env
-   # API Keys
    OPENAI_API_KEY=your_openai_key_here
    ANTHROPIC_API_KEY=your_anthropic_key_here
    GROQ_API_KEY=your_groq_key_here
-
-   # Ollama: leave empty to auto-detect, or set a fixed list
-   OLLAMA_MODELS=llama3.1,mistral,gemma:2b
-
-   # Auto-play: number of full runs back-to-back
-   AUTOPLAY_REPEAT=1
    ```
 
-4. **Run the Application**
+5. **Run the application**
    ```bash
    python app.py
    ```
 
-5. **Open in Browser**
+6. **Open in the browser**
    * Navigate to [http://127.0.0.1:7860](http://127.0.0.1:7860)
-   * Select your AI provider from the sidebar
-   * Add API key if required
-   * Click "Start Adventure" to begin!
+   * Choose the Game Master model in the sidebar, and the Player model if it should differ
+   * Add API keys if required
+   * Click "Test connections", then "Start Game" or "Auto-play All Steps"
 
 ## Usage
 
-### Getting Started
-1. **Select Provider**: Choose from OpenAI, Anthropic, Ollama, etc. in the dark sidebar
-2. **Select Model**: Pick the specific model you want to use
-3. **Add API Key**: Enter your API key (if required by provider)
-4. **Set Max Steps**: Choose adventure length (1-20 steps)
-5. **Start Playing**: Click "Start Adventure" and make choices!
+### Setup on screen
+1. **Game Master model**: provider, model (or type another name) and API key.
+2. **Player model**: choose its provider, model and key, or tick "Use same settings as GM" (off by default) to use the Game Master's.
+3. **Test connections** checks both models and reports each result.
+4. **Steps** (1-20) and repetitions.
 
-### Game Modes
+### Models that do not take a temperature
+Newer Claude models reject `temperature` and `top_p`, so none is sent and the log says "set by the provider". Reasoning models (and these Claude models) get a token limit of at least 4096, because their thinking counts towards it.
 
-#### Manual Mode
-* Click "Start Adventure" to begin
-* Use "Next Step" to advance step by step
-* Watch responses stream in real-time
-* Final steps automatically provide conclusions
+### Settings in `.env`
+These stay the same for every game until you change `.env` and restart the app, so model comparisons use identical settings. Each log header records the temperature, token limit and address used.
 
-#### Auto-play Mode
-* Click "Auto-play" for hands-free adventure
-* Set delay between steps (0-10 seconds)
-* Set **repeat count** (1-10x) to run multiple full adventures back-to-back
-* Perfect for demonstrations or relaxed gameplay
-* Watch AI make choices and respond automatically
+```env
+AI_TEMPERATURE=0.7        # Game Master temperature
+PLAYER_TEMPERATURE=0.2    # Player temperature
+AI_MAX_TOKENS=1000        # Game Master token limit
+PLAYER_MAX_TOKENS=16      # Player token limit
+DEFAULT_DELAY=3           # seconds between auto-play steps
+# Only for a non-standard address; one variable per provider
+# CUSTOM_API_URL=https://example.com/v1/chat/completions
+# OLLAMA_API_URL=http://localhost:11434/v1/chat/completions
+# LMSTUDIO_API_URL=http://localhost:1234/v1/chat/completions
+```
+`OPENAI_API_URL`, `ANTHROPIC_API_URL`, `GEMINI_API_URL`, `DEEPSEEK_API_URL` and `GROQ_API_URL` work the same way. The custom provider needs `CUSTOM_API_URL`. A series of several auto-play games gets a batch ID automatically.
 
-#### Controls
-* **New Game**: Reset and start fresh with "+ New Game" button
-* **Start Adventure**: Begin a new game
-* **Next Step**: Take the next step in the adventure
-* **Auto-play**: Let the AI play automatically
-* **Stop / Resume**: Pause and resume auto-play mid-run
-* **Continue Story**: Extend the adventure after it completes
+### Controls
+* **Start Game**: opening scene, then **Next Step** for each step. Every step calls the Player model.
+* **Auto-play All Steps**: plays whole games on its own; repetitions add games. A failed game is reported and the series goes on with the next.
+* **Pause / Resume Auto-play**
+* **Reset This Game** and **New Game Tab**
+
+Model settings changed between manual steps apply from the next step and are recorded in the logs. A running auto-play series keeps the settings it started with.
+
+### Player call settings
+| Variable | Default | Description |
+|---|---|---|
+| `PLAYER_TEMPERATURE` | `0.2` | Player temperature |
+| `PLAYER_MAX_TOKENS` | `16` | Token limit for the Player's answer |
+| `PLAYER_REASONING_MAX_TOKENS` | `2048` | Token limit for reasoning models |
+
+Reasoning models are recognised by their name (see `is_reasoning_model` in `providers.py`). If a thinking model is not recognised and returns empty replies, raise `PLAYER_MAX_TOKENS`.
+
+## API
+`POST /api/start`, `/api/step`, `/api/autoplay` and `/api/test`:
+
+```json
+{
+  "gm":     {"provider": "ollama", "model": "llama3.2", "api_url": "", "api_key": "", "temperature": 0.7},
+  "player": {"same_as_gm": false, "provider": "ollama", "model": "llama3.1",
+             "api_url": "", "api_key": "", "temperature": 0.2},
+  "max_steps": 10, "session_id": "tab1", "batch_id": "exp1", "num_ctx": 16384
+}
+```
+`"player": {"same_as_gm": true}` copies the GM settings. `/api/autoplay` also takes `runs`, `first_run`, `total_runs` and `delay`. Each request builds two separate clients. `/api/step` keeps the session's models if `gm` is left out. Related routes: `GET /api/options`, `GET /api/model-family?gm=&player=`.
+
+## Session logs
+Each game writes a `.txt` log and a `.json` log with the same name to `CHAT_LOG_DIR`. The `.txt` header and the JSON record the provider, model and temperature of both the GM and the Player; the JSON also holds model versions, token limits, context size, prompt hashes, git commit, final-step values and every turn with timing, finish reason and token counts where the provider returns them. Status is `running`, `completed`, `failed` or `abandoned`. Closing or refreshing the page marks its games `abandoned`; games cut off by a stopped server are marked when it next starts. Failed logs are kept. API keys are redacted.
+
+## Ollama and context size
+Ollama is called on its native `/api/chat`, because the `/v1` endpoint ignores `num_ctx`. `OLLAMA_NUM_CTX` (default 16384) applies to GM and Player. A warning is logged when a prompt uses 80% or more of the context. If the GM and the Player are different local models, Ollama may reload them on every turn.
+
+| Variable | Default | Description |
+|---|---|---|
+| `OLLAMA_NUM_CTX` | `16384` | Context window for Ollama requests |
+| `CHAT_LOG_DIR` | `chat_logs` | Log folder |
+| `FINAL_STEP_PROMPT_FILE` | `final_step_prompt.txt` | Instruction for the last step |
+| `MAX_RUNS` | `1000` | Most games in one browser batch |
+| `SERVER_DEBUG` | `true` | Set to `false` for long batches, so editing a file does not restart the server |
+
+## Tests
+```bash
+python -m unittest discover -s tests -t .
+```
+No real API is called.
 
 ## Project Structure
 
@@ -131,8 +171,14 @@ ollama serve
 roleplay-chatbot/
 ├── app.py                # Main Flask application
 ├── chatbot.py            # Universal AI client with auto-detection of LLMs
-├── game_logic.py         # RPG game state management + intelligent endings
+├── game_logic.py         # The two-model game loop and the .txt log
 ├── config.py             # Configuration settings (paths, constants, defaults)
+├── providers.py          # Provider settings, model families, reasoning models
+├── player.py             # The Player model
+├── sessions.py           # Builds game sessions from web requests
+├── session_log.py        # JSON session log and secret redaction
+├── final_step_prompt.txt # The one instruction the app sends: end the story
+├── tests/                # unittest suite
 │
 ├── templates/            # HTML templates
 │   └── index.html        # Main UI template
@@ -146,10 +192,10 @@ roleplay-chatbot/
 ├── requirements.txt      # Python dependencies
 ├── .env                  # Environment variables (edit this)
 │
-├── gm_prompt.txt         # Game Master instructions (edit to customise)
-├── rp_prompt.txt         # Player role instructions (edit to customise)
+├── gm_prompt.txt         # System prompt of the Game Master
+├── rp_prompt.txt         # System prompt of the Player
 │
-├── chat_logs/            # Auto-saved conversation logs (.txt files)
+├── chat_logs/            # Game logs (.txt and .json)
 │
 └── README.md             # Project documentation
 ```
@@ -161,10 +207,10 @@ roleplay-chatbot/
 | Provider | Default URL | Default Model | API Key Required |
 |----------|-------------|---------------|------------------|
 | **OpenAI (GPT)** | `https://api.openai.com/v1/chat/completions` | `gpt-4o-mini` | Yes |
-| **Anthropic (Claude)** | `https://api.anthropic.com/v1/messages` | `claude-3-haiku-20240307` | Yes |
-| **Google (Gemini)** | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` | `gemini-2.0-flash` | Yes |
+| **Anthropic (Claude)** | `https://api.anthropic.com/v1/messages` | `claude-haiku-5-5` | Yes |
+| **Google (Gemini)** | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` | `gemini-2.5-flash` | Yes |
 | **DeepSeek** | `https://api.deepseek.com/chat/completions` | `deepseek-chat` | Yes |
-| **Ollama (Local)** | `http://localhost:11434/v1/chat/completions` | auto-detected | No |
+| **Ollama (Local)** (default) | `http://localhost:11434/v1/chat/completions` | `llama3.2` | No |
 | **Groq** | `https://api.groq.com/openai/v1/chat/completions` | `llama-3.1-8b-instant` | Yes |
 | **LM Studio** | `http://localhost:1234/v1/chat/completions` | `local-model` | No |
 
@@ -172,9 +218,6 @@ roleplay-chatbot/
 
 | Variable            | Default          | Description                                                   |
 |---------------------|------------------|---------------------------------------------------------------|
-| `API_PROVIDER`      | `auto`           | API provider (auto-detected from URL/model)                  |
-| `API_URL`           | varies           | API endpoint URL                                              |
-| `MODEL`             | varies           | AI model name                                                 |
 | `API_KEY`           | —                | Generic API key fallback                                      |
 | `OPENAI_API_KEY`    | —                | OpenAI API key                                                |
 | `ANTHROPIC_API_KEY` | —                | Anthropic API key                                             |
@@ -182,24 +225,21 @@ roleplay-chatbot/
 | `SERVER_HOST`       | `localhost`      | Flask server host                                             |
 | `SERVER_PORT`       | `7860`           | Flask server port                                             |
 | `DEFAULT_MAX_STEPS` | `10`             | Default number of game steps                                  |
-| `MAX_STEPS_LIMIT`   | `50`             | Maximum allowed steps                                         |
-| `DEFAULT_DELAY`     | `3`              | Default delay between auto-play steps (seconds)               |
-| `MAX_DELAY`         | `10`             | Maximum delay between steps                                   |
-| `AUTOPLAY_REPEAT`   | `1`              | How many full auto-play runs to execute back-to-back          |
-| `OLLAMA_MODELS`     | *(empty)*        | Comma-separated Ollama model override; leave empty to auto-detect |
+| `OLLAMA_MODELS`     | *(empty)*        | Comma-separated list returned by `/api/ollama/models` (the web UI does not call it) |
 | `PROMPTS_DIR`       | `.`              | Directory containing prompt files                             |
 | `GM_PROMPT_FILE`    | `gm_prompt.txt`  | Filename for Game Master prompt                               |
 | `PLAYER_PROMPT_FILE`| `rp_prompt.txt`  | Filename for Player prompt                                    |
-| `AI_TEMPERATURE`    | `0.7`            | Model temperature (0.0–2.0)                                   |
-| `AI_MAX_TOKENS`     | `1000`           | Maximum tokens per response                                   |
-| `REQUEST_TIMEOUT`   | `30`             | API request timeout in seconds                                |
+| `AI_TEMPERATURE`    | `0.7`            | Default GM temperature (0.0–2.0)                              |
+| `AI_MAX_TOKENS`     | `1000`           | Maximum tokens per GM response                                |
 
 ### Custom Prompts
 
 The Game Master and Player prompts are loaded from files in the project root at startup. Edit them to change the tone, setting, or rules of the adventure:
 
-* `gm_prompt.txt` — Instructions for the Game Master AI
-* `rp_prompt.txt` — Instructions for the Player AI (used in auto-play mode)
+* `gm_prompt.txt`: system prompt of the Game Master
+* `rp_prompt.txt`: system prompt of the Player, used for every choice in manual and auto-play
+
+Both files are read as UTF-8.
 
 You can change the file locations via `.env`:
 ```env
@@ -221,8 +261,7 @@ ollama serve
 ```
 - URL: `http://localhost:11434/v1/chat/completions`
 - No API key required
-- The model dropdown is **automatically populated** with all models you have installed
-- To override with a fixed list, set `OLLAMA_MODELS=model1,model2` in `.env`
+- To use a model that is not in the dropdown, type its name under "Other model"
 
 ### LM Studio
 1. Download LM Studio from their website
@@ -245,10 +284,8 @@ ollama serve
 * Or set `PROMPTS_DIR`, `GM_PROMPT_FILE`, `PLAYER_PROMPT_FILE` in `.env`
 * Restart the server after any `.env` changes
 
-**Ollama showing no models**
-* Make sure `ollama serve` is running before starting the app
-* The app queries `http://localhost:11434/api/tags` on provider select
-* You can hardcode a list with `OLLAMA_MODELS=llama3.1,mistral` in `.env`
+**"The Player model gave no number 1-5"**
+* The log shows the raw replies. Use a model that follows short instructions, or raise `PLAYER_MAX_TOKENS` for a thinking model
 
 **429 Too Many Requests (Google Gemini)**
 * Free tier has low rate limits — wait a moment and retry

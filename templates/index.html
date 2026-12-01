@@ -3,166 +3,175 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RPG Adventure</title>
+    <meta name="color-scheme" content="light dark">
+    <title>Agentic Narrative Engine</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%231d5c54'/%3E%3Cpath d='M6 19v-5c0-4 6-3 6-7V5M12 12c0 3 6 2 6 6v1' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;0,7..72,600;1,7..72,400;1,7..72,500&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-    <style>
-        /* Game tabs (shown only when more than one game is open) */
-        .tab-bar { display: none; align-items: flex-end; gap: 4px; padding: 8px 24px 0; overflow-x: auto; flex-shrink: 0; border-bottom: 1px solid rgba(128,128,128,0.25); }
-        .game-tab { display: flex; align-items: center; gap: 8px; padding: 7px 6px 7px 12px; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; font-size: 13px; white-space: nowrap; cursor: pointer; opacity: 0.65; user-select: none; }
-        .game-tab:hover { opacity: 1; }
-        .game-tab.active { opacity: 1; font-weight: 600; border-color: rgba(128,128,128,0.3); background: rgba(128,128,128,0.12); }
-        .tab-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(128,128,128,0.5); }
-        .game-tab.running .tab-dot { background: #f5a524; animation: tabPulse 1s infinite; }
-        .game-tab.done .tab-dot { background: #2ecc71; }
-        .game-tab.error .tab-dot { background: #e5484d; }
-        @keyframes tabPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
-        .tab-close, .tab-add { border: none; background: transparent; color: inherit; cursor: pointer; line-height: 1; border-radius: 4px; }
-        .tab-close { font-size: 16px; padding: 2px 6px; opacity: 0.6; }
-        .tab-close:hover { opacity: 1; background: rgba(128,128,128,0.25); }
-        .tab-add { font-size: 20px; padding: 4px 10px 6px; opacity: 0.7; }
-        .tab-add:hover:not(:disabled) { opacity: 1; background: rgba(128,128,128,0.2); }
-        .tab-add:disabled { opacity: 0.3; cursor: not-allowed; }
-
-        /* Loader bubble: animated dots while the AI is working */
-        .typing { display: inline-flex; align-items: center; gap: 12px; }
-        .typing-dots { display: inline-flex; gap: 5px; }
-        .typing-dots span { width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: 0.3; animation: typingBounce 1.2s infinite ease-in-out; }
-        .typing-dots span:nth-child(2) { animation-delay: 0.15s; }
-        .typing-dots span:nth-child(3) { animation-delay: 0.3s; }
-        .typing-text { font-size: 13px; opacity: 0.7; }
-        @keyframes typingBounce { 0%, 70%, 100% { transform: translateY(0); opacity: 0.3; } 35% { transform: translateY(-5px); opacity: 1; } }
-
-        /* Dropdowns: drawn by the page instead of the browser/OS, so they look the same on every device */
-        .sidebar-select {
-            -webkit-appearance: none !important; -moz-appearance: none !important; appearance: none !important;
-            background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1.5l5 5 5-5' fill='none' stroke='%23cdd6f4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") !important;
-            background-repeat: no-repeat !important;
-            background-position: right 14px center !important;
-            background-size: 12px 8px !important;
-            padding-right: 38px !important;
-            text-overflow: ellipsis;
-            color-scheme: dark;
-        }
-        .sidebar-select option { background-color: #292a3b; color: #cdd6f4; }
-
-        /* Message shown in an empty chat (names match the buttons below) */
-        .chatbox:empty::before { content: "Press \"Start Game\" to play step by step, or \"Auto-play All Steps\" to let the AI play for you" !important; }
-    </style>
 </head>
-<body>
+<body data-phase="idle">
     <div class="app-container">
-        <!-- Sidebar -->
-        <aside class="sidebar">
-            <button id="newGameBtn" class="new-chat-btn" title="Open another game in a new tab (your current game keeps running)">+ New Game Tab</button>
-
-            <div class="divider"></div>
-
-            <p class="settings-label">AI Provider</p>
-            <select id="providerSelect" class="sidebar-select">
-                {% for provider in providers %}
-                <option value="{{ provider }}" {% if provider == 'Groq' %}selected{% endif %}>{{ provider }}</option>
-                {% endfor %}
-            </select>
-
-            <select id="modelSelect" class="sidebar-select">
-                <option value="llama-3.1-8b-instant">llama-3.1-8b-instant</option>
-            </select>
-
-            <input type="password" id="apiKey" class="sidebar-input" placeholder="API Key">
-            <input type="text" id="apiUrl" class="sidebar-input" placeholder="Custom API URL (optional)" style="display: none;">
-
-            <div class="divider"></div>
-
-            <p class="settings-label">Game Settings</p>
-
-            <div class="slider-container">
-                <label for="stepsSlider">Steps: <span id="stepsValue">10</span></label>
-                <input type="range" id="stepsSlider" min="1" max="20" value="10">
+        <!-- Sidebar: setup for the game you are looking at -->
+        <aside class="sidebar" id="sidebar" aria-label="Game setup">
+            <div class="brand">
+                <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M6 20v-5c0-4 6-3 6-8V4M12 12c0 4 6 3 6 7v1"/>
+                    <circle cx="12" cy="4" r="1.6"/><circle cx="6" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/>
+                </svg>
+                <h1 class="app-title">Agentic Narrative Engine</h1>
+                <button type="button" id="sidebarClose" class="icon-btn sidebar-close" aria-label="Close setup">&times;</button>
             </div>
 
-            <div class="slider-container">
-                <label for="delaySlider">Auto-play delay: <span><span id="delayValue">3</span>s</span></label>
-                <input type="range" id="delaySlider" min="0" max="10" value="3">
-            </div>
+            <button type="button" id="newGameBtn" class="new-game-btn" title="Open another game in a new tab (your current game keeps running)">
+                <span aria-hidden="true">+</span> New Game Tab
+            </button>
 
-            <div class="slider-container">
-                <label for="repetitionsSlider">Repetitions: <span id="repetitionsValue">0</span></label>
-                <input type="range" id="repetitionsSlider" min="0" max="100" value="0" title="0 = play once. Otherwise Auto-play resets the game and plays it again this many times, with no clicks in between">
-            </div>
+            <section class="settings-group" aria-labelledby="modelHeading">
+                <h2 class="settings-label" id="modelHeading">Game Master model</h2>
+
+                <div class="field">
+                    <label for="providerSelect">AI provider</label>
+                    <select id="providerSelect" class="sidebar-select">
+                        {% for provider in providers %}
+                        <option value="{{ provider }}" {% if provider == 'Ollama (Local)' %}selected{% endif %}>{{ provider }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="field">
+                    <label for="modelSelect">Model</label>
+                    <select id="modelSelect" class="sidebar-select">
+                        <option value="llama3.2">llama3.2</option>
+                    </select>
+                </div>
+
+                <div class="field">
+                    <label for="modelCustom">Other model <span class="optional">(optional)</span></label>
+                    <input type="text" id="modelCustom" class="sidebar-input" placeholder="Type a model name" autocomplete="off" spellcheck="false">
+                </div>
+
+                <div class="field" id="apiKeyField">
+                    <label for="apiKey">API key</label>
+                    <input type="password" id="apiKey" class="sidebar-input" placeholder="Paste your key" autocomplete="off" spellcheck="false">
+                </div>
+            </section>
+
+            <section class="settings-group" aria-labelledby="playerHeading">
+                <h2 class="settings-label" id="playerHeading">Player model</h2>
+
+                <label class="check">
+                    <input type="checkbox" id="playerSameAsGm" autocomplete="off">
+                    Use same settings as GM
+                </label>
+
+                <div class="player-fields" id="playerFields">
+                    <div class="field">
+                        <label for="playerProvider">AI provider</label>
+                        <select id="playerProvider" class="sidebar-select">
+                            {% for provider in providers %}
+                            <option value="{{ provider }}" {% if provider == 'Ollama (Local)' %}selected{% endif %}>{{ provider }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="playerModel">Model</label>
+                        <select id="playerModel" class="sidebar-select"></select>
+                    </div>
+                    <div class="field">
+                        <label for="playerModelCustom">Other model <span class="optional">(optional)</span></label>
+                        <input type="text" id="playerModelCustom" class="sidebar-input" placeholder="Type a model name" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field" id="playerKeyField" hidden>
+                        <label for="playerApiKey">API key</label>
+                        <input type="password" id="playerApiKey" class="sidebar-input" placeholder="Paste your key" autocomplete="off" spellcheck="false">
+                    </div>
+                </div>
+
+                <p class="warning" id="familyWarning" role="status" hidden></p>
+
+                <button type="button" id="testBtn" class="btn">Test connections</button>
+                <ul class="test-results" id="testResults" role="status" aria-live="polite" hidden></ul>
+            </section>
+
+            <section class="settings-group" aria-labelledby="runHeading">
+                <h2 class="settings-label" id="runHeading">Game settings</h2>
+
+                <div class="slider-container">
+                    <label for="stepsSlider">Steps <span class="value"><span id="stepsValue">10</span></span></label>
+                    <input type="range" id="stepsSlider" min="1" max="20" value="10">
+                </div>
+
+                <div class="slider-container">
+                    <label for="repetitionsSlider">Repetitions <span class="value"><span id="repetitionsValue">0</span></span></label>
+                    <input type="range" id="repetitionsSlider" min="0" max="100" value="0" aria-describedby="repetitionsHint">
+                    <p class="hint" id="repetitionsHint">Extra auto-play games after the first.</p>
+                </div>
+            </section>
         </aside>
+        <div class="scrim" id="scrim"></div>
 
-        <!-- Main Chat Area -->
+        <!-- Story area -->
         <main class="main-chat">
-            <!-- Header -->
             <header class="app-header">
-                <h1 class="app-title">RPG Adventure</h1>
-                <span class="model-badge" id="modelBadge">Select a provider to start</span>
+                <button type="button" id="sidebarOpen" class="btn sidebar-open" aria-controls="sidebar" aria-expanded="false">Setup</button>
+                <div class="header-title">
+                    <h2 id="gameTitle">Game 1</h2>
+                    <span class="model-badge" id="modelBadge">Select a provider to start</span>
+                </div>
+                <!-- Game tabs: each tab is an independent game that can run in parallel.
+                     With two or more games the tabs take the place of the title. -->
+                <div id="tabBar" class="tab-bar" role="tablist" aria-label="Open games"></div>
             </header>
 
-            <!-- Game tabs: each tab is an independent game that can run in parallel -->
-            <div id="tabBar" class="tab-bar" role="tablist"></div>
-
-            <!-- Chat Container -->
             <div class="chat-container">
-                <div id="chatbox" class="chatbox">
-                    <!-- Messages will be inserted here -->
-                </div>
-            </div>
+                <!-- #chatbox must stay completely empty: the welcome page shows only while it is :empty -->
+                <div id="chatbox" class="chatbox" aria-label="Story"></div>
 
-            <!-- Status Bar -->
-            <div id="statusBar" class="status-bar">
-                Ready to start your adventure. Configure your AI provider, then click <strong>Start Game</strong> or <strong>Auto-play All Steps</strong>.
-            </div>
+                <div class="welcome">
+                    <div class="welcome-inner">
+                        <p class="welcome-title">The page is blank. <em>The story isn’t written yet.</em></p>
+                        <p class="welcome-lead">One AI model is the Game Master and writes each scene. A second AI model is the Player and picks one of the numbered ways forward, until it finishes the game with 5 or the last step brings it to an end.</p>
 
-            <!-- Button Row -->
-            <div class="button-row">
-                <button id="startBtn" class="action-btn" title="Start a new story, then play it yourself with &quot;Next Step&quot;">Start Game</button>
-                <button id="nextBtn" class="secondary-action" title="Play one step of the story">Next Step</button>
-                <button id="autoplayBtn" class="secondary-action" title="Start a new story and let the AI play all steps automatically">Auto-play All Steps</button>
-                <button id="stopBtn" class="danger-action" style="display: none;" title="Pause the automatic play (you can resume it)">Pause Auto-play</button>
-                <button id="resumeBtn" class="resume-action" style="display: none;" title="Continue the automatic play where it was paused">Resume Auto-play</button>
-                <button id="continueBtn" class="success-action" style="display: none;" title="Choose how many steps to add, and play them yourself or automatically">Add Custom Steps...</button>
-                <button id="resetBtn" class="reset-action" title="Clear this game and start over (other tabs are not affected)">Reset This Game</button>
-            </div>
-        </main>
-    </div>
+                        <dl class="welcome-modes">
+                            <div>
+                                <dt>Start Game</dt>
+                                <dd>Opens the first scene. You set the pace with <b>Next Step</b>; each step the Player model picks an option.</dd>
+                            </div>
+                            <div>
+                                <dt>Auto-play All Steps</dt>
+                                <dd>Plays from the opening to the ending on its own. Pause at any point, or set repetitions to run several games in a row.</dd>
+                            </div>
+                        </dl>
 
-    <!-- Continue Story Modal -->
-    <div id="continueModal" class="modal">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h2>Add More Steps</h2>
-                <button id="closeModal" class="modal-close">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div class="modal-field">
-                    <label for="addStepsInput">How many steps to add?</label>
-                    <input type="number" id="addStepsInput" class="modal-input" min="1" max="50" value="5">
-                </div>
-                <div class="modal-field">
-                    <label>Play Mode</label>
-                    <div class="mode-buttons">
-                        <button id="modeManual" class="mode-btn active">
-                            <span class="mode-icon">🎮</span>
-                            <span class="mode-label">Manual</span>
-                            <span class="mode-desc">Step by step</span>
-                        </button>
-                        <button id="modeAuto" class="mode-btn">
-                            <span class="mode-icon">🤖</span>
-                            <span class="mode-label">Auto-play</span>
-                            <span class="mode-desc">AI plays for you</span>
-                        </button>
                     </div>
                 </div>
             </div>
-            <div class="modal-footer">
-                <button id="cancelContinue" class="secondary-action">Cancel</button>
-                <button id="confirmContinue" class="success-action">Add Steps</button>
+
+            <!-- Dock: status line and controls -->
+            <div class="dock">
+                <div class="dock-inner">
+                    <div id="statusBar" class="status-bar" role="status" aria-live="polite"></div>
+
+                    <!-- outside the live region, so each step is not announced twice -->
+                    <div class="progress" id="progress" hidden>
+                        <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="progressFill"></div></div>
+                        <span class="progress-text" id="progressText"></span>
+                    </div>
+
+                    <!-- Order matters: reset sits apart on the left, the main action ends up on the right -->
+                    <div class="button-row">
+                        <button type="button" id="resetBtn" class="btn btn-reset" title="Clear this game and start over (other tabs are not affected)">Reset This Game</button>
+                        <button type="button" id="autoplayBtn" class="btn btn-autoplay" title="Start a new story and let the AI play all steps automatically">Auto-play All Steps</button>
+                        <button type="button" id="startBtn" class="btn btn-start" title="Start a new story, then play it yourself with &quot;Next Step&quot;">Start Game</button>
+                        <button type="button" id="nextBtn" class="btn btn-next" title="Play one step of the story">Next Step</button>
+                        <button type="button" id="resumeBtn" class="btn btn-resume" style="display: none;" title="Continue the automatic play where it was paused">Resume Auto-play</button>
+                        <button type="button" id="stopBtn" class="btn btn-pause" style="display: none;" title="Pause the automatic play (you can resume it)">Pause Auto-play</button>
+                    </div>
+                </div>
             </div>
-        </div>
+        </main>
     </div>
 
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
