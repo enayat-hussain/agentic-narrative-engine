@@ -8,6 +8,7 @@ import requests as http_requests
 from flask import Flask, render_template, request, jsonify, Response, stream_with_context
 from config import Config
 from game_logic import ConversationFormatter
+from prompts import PromptManager
 from providers import PROVIDERS, get_provider_config, same_family_warning
 from session_log import Redactor, close_unfinished
 from sessions import MAX_STEPS, create_game, gm_settings, number, player_settings
@@ -309,6 +310,10 @@ def reset_game():
 
 if __name__ == '__main__':
     print("Starting Flask RPG Chatbot...")
+    # Stop here, naming the file, if a prompt is missing or empty
+    PromptManager.load_all_prompts()
+    PromptManager.load_final_step_prompt()
+    print(f"Prompts: {Config.PROMPTS_DIR}")
     close_unfinished(Config.CHAT_LOG_DIR)   # e.g. after the server was killed
     print(f"Server running at http://{Config.SERVER_HOST}:{Config.SERVER_PORT}")
     app.run(

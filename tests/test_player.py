@@ -1,6 +1,10 @@
 """Reading the Player's answer, its per-call settings and the prompt files."""
+import os
+import tempfile
 import unittest
+from unittest.mock import patch
 
+from config import Config
 from player import parse_choice
 from prompts import PromptManager
 from providers import create_client, is_reasoning_model, model_family, same_family_warning
@@ -64,6 +68,26 @@ class PromptTests(unittest.TestCase):
         self.assertIn("as feedback", gm)
         self.assertIn("respond with 5 to end the game", player)
         self.assertIn("{choice}", PromptManager.load_final_step_prompt())
+
+    def test_prompts_load_from_any_working_directory(self):
+        expected = PromptManager.load_all_prompts()
+        before = os.getcwd()
+        with tempfile.TemporaryDirectory() as folder:
+            os.chdir(folder)
+            try:
+                self.assertEqual(PromptManager.load_all_prompts(), expected)
+                self.assertIn("Vienna in 1936", PromptManager.load_gm_prompt())
+            finally:
+                os.chdir(before)
+
+    def test_missing_or_empty_prompt_is_an_error(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(Config, "PROMPTS_DIR", folder):
+            with self.assertRaises(FileNotFoundError):
+                PromptManager.load_gm_prompt()
+            open(PromptManager.path(Config.PLAYER_PROMPT_FILE), "w").close()
+            with self.assertRaises(ValueError):
+                PromptManager.load_player_prompt()
 
 
 if __name__ == "__main__":

@@ -108,8 +108,6 @@ class GameState:
         self.gm_client = gm_client
         self.player_client = player_client
         self.gm_history = [{"role": "system", "content": gm_prompt}]
-        self.gm_prompt = gm_prompt
-        self.player_prompt = player_prompt
         self.player = LLMPlayer(player_client, player_prompt)
         self.conversation = []
         self.step_count = 0
@@ -171,11 +169,10 @@ class GameState:
         gm = self._model_settings(self.gm_client)
         player = self._model_settings(self.player_client)
         prompts = {
-            "gm": file_info(os.path.join(Config.PROMPTS_DIR, Config.GM_PROMPT_FILE),
-                            self.gm_prompt),
-            "player": file_info(os.path.join(Config.PROMPTS_DIR, Config.PLAYER_PROMPT_FILE),
-                                self.player_prompt),
-            "final_step": file_info(PromptManager.final_step_path(), self.final_step_prompt),
+            name: file_info(PromptManager.path(filename))
+            for name, filename in (("gm", Config.GM_PROMPT_FILE),
+                                   ("player", Config.PLAYER_PROMPT_FILE),
+                                   ("final_step", Config.FINAL_STEP_PROMPT_FILE))
         }
         git = git_info()
         warnings = list(self.run_info.get("warnings", []))
@@ -185,10 +182,6 @@ class GameState:
                                 f"the provider's own setting is used")
         final = (self.gm_client.request_params(final_step=True)
                  if hasattr(self.gm_client, "request_params") else None)
-        for name in ("gm", "player"):
-            if prompts[name]["source"] != "file":
-                warnings.append(f"{prompts[name]['file']} was not found or is empty: "
-                                f"the built-in {name} prompt is in use")
 
         data = {
             "session_id": uuid.uuid4().hex,

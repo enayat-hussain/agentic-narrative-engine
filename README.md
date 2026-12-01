@@ -10,7 +10,7 @@ An interactive text adventure played by **two language models**: a Game Master t
 
 | | Game Master (GM) | Player |
 |---|---|---|
-| System prompt | `gm_prompt.txt` | `rp_prompt.txt` |
+| System prompt | `prompts/gm_prompt.txt` | `prompts/rp_prompt.txt` |
 | History | its own | its own; it never sees the GM prompt |
 | Receives | `Begin.`, then the chosen number | each GM message |
 | Request | streamed, GM settings | not streamed, low temperature, small token limit |
@@ -22,7 +22,7 @@ An interactive text adventure played by **two language models**: a Game Master t
 
 **5 finishes the game.** `5` is sent to the GM, which gives its feedback (rule 9 of the prompt). The run is then complete and no further turn is played, so the GM cannot restart the game. Rule 9 also asks the GM to start again, so that one feedback reply may contain a new opening; it is logged as it is.
 
-**The number of steps is a hard cap.** On the last step the GM gets the chosen number followed by the instruction in `final_step_prompt.txt`, so that it ends the story. This is the only instruction the app adds. A step is one Player choice; the opening scene is step 0.
+**The number of steps is a hard cap.** On the last step the GM gets the chosen number followed by the instruction in `prompts/final_step_prompt.txt`, so that it ends the story. This is the only instruction the app adds. A step is one Player choice; the opening scene is step 0.
 
 ## Features
 
@@ -156,7 +156,6 @@ Ollama is called on its native `/api/chat`, because the `/v1` endpoint ignores `
 |---|---|---|
 | `OLLAMA_NUM_CTX` | `16384` | Context window for Ollama requests |
 | `CHAT_LOG_DIR` | `chat_logs` | Log folder |
-| `FINAL_STEP_PROMPT_FILE` | `final_step_prompt.txt` | Instruction for the last step |
 | `MAX_RUNS` | `1000` | Most games in one browser batch |
 | `SERVER_DEBUG` | `true` | Set to `false` for long batches, so editing a file does not restart the server |
 
@@ -178,7 +177,6 @@ agentic-narrative-engine/
 ├── player.py             # The Player model
 ├── sessions.py           # Builds game sessions from web requests
 ├── session_log.py        # JSON session log and secret redaction
-├── final_step_prompt.txt # The one instruction the app sends: end the story
 ├── tests/                # unittest suite
 │
 ├── templates/            # HTML templates
@@ -193,8 +191,10 @@ agentic-narrative-engine/
 ├── requirements.txt      # Python dependencies
 ├── .env.example          # Template for your .env (copy it; never commit .env)
 │
-├── gm_prompt.txt         # System prompt of the Game Master
-├── rp_prompt.txt         # System prompt of the Player
+├── prompts/              # The only folder prompts are read from
+│   ├── gm_prompt.txt     # System prompt of the Game Master
+│   ├── rp_prompt.txt     # System prompt of the Player
+│   └── final_step_prompt.txt # The one instruction the app sends: end the story
 │
 ├── chat_logs/            # Game logs (.txt and .json)
 │
@@ -228,30 +228,19 @@ agentic-narrative-engine/
 | `SERVER_PORT`       | `7860`           | Flask server port                                             |
 | `DEFAULT_MAX_STEPS` | `10`             | Default number of game steps                                  |
 | `OLLAMA_MODELS`     | *(empty)*        | Comma-separated list returned by `/api/ollama/models` (the web UI does not call it) |
-| `PROMPTS_DIR`       | `.`              | Directory containing prompt files                             |
-| `GM_PROMPT_FILE`    | `gm_prompt.txt`  | Filename for Game Master prompt                               |
-| `PLAYER_PROMPT_FILE`| `rp_prompt.txt`  | Filename for Player prompt                                    |
 | `AI_TEMPERATURE`    | `0.7`            | Default GM temperature (0.0–2.0)                              |
 | `AI_MAX_TOKENS`     | `1000`           | Maximum tokens per GM response                                |
 | `AI_TOP_P`          | *(not set)*      | Top-p of both models (0.0–1.0)                                |
 
 ### Custom Prompts
 
-The Game Master and Player prompts are loaded from files in the project root at startup. Edit them to change the tone, setting, or rules of the adventure:
+The prompts are read from the `prompts/` folder next to the code, wherever the app is started from. Edit the files to change the tone, setting, or rules of the adventure:
 
-* `gm_prompt.txt`: system prompt of the Game Master
-* `rp_prompt.txt`: system prompt of the Player, used for every choice in manual and auto-play
+* `prompts/gm_prompt.txt`: system prompt of the Game Master
+* `prompts/rp_prompt.txt`: system prompt of the Player, used for every choice in manual and auto-play
+* `prompts/final_step_prompt.txt`: instruction for the last step; `{choice}` is replaced by the chosen number
 
-Both files are read as UTF-8.
-
-You can change the file locations via `.env`:
-```env
-PROMPTS_DIR=.
-GM_PROMPT_FILE=gm_prompt.txt
-PLAYER_PROMPT_FILE=rp_prompt.txt
-```
-
-If a file is missing or empty the app falls back to built-in default prompts automatically.
+The files are read as UTF-8 when a game starts. The folder and file names are fixed, and there are no built-in prompts: if a file is missing or empty, `python app.py` stops with an error, and a running app reports the error instead of starting a game.
 
 ## Local AI Setup
 
@@ -282,10 +271,9 @@ ollama serve
 * Check if local servers are running (`ollama serve`)
 * Try a different provider
 
-**Prompts not loading / falling back to defaults**
-* Check that `gm_prompt.txt` and `rp_prompt.txt` exist in the project root
-* Or set `PROMPTS_DIR`, `GM_PROMPT_FILE`, `PLAYER_PROMPT_FILE` in `.env`
-* Restart the server after any `.env` changes
+**Prompt file errors**
+* Check that the three files are in `prompts/`, are not empty and are saved as UTF-8
+* `PROMPTS_DIR` and `*_PROMPT_FILE` settings in `.env` are no longer used
 
 **"The Player model gave no number 1-5"**
 * The log shows the raw replies. Use a model that follows short instructions, or raise `PLAYER_MAX_TOKENS` for a thinking model

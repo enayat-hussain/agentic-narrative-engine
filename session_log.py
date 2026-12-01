@@ -79,17 +79,11 @@ class Redactor:
         return value
 
 
-def sha256_text(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def file_info(path: str, used_text: str) -> Dict[str, Any]:
-    """Hash of a prompt file, or of the built-in text when there is no file."""
+def file_info(path: str) -> Dict[str, Any]:
+    """Name and hash of a prompt file, for the log."""
     p = Path(path)
-    if p.is_file() and p.read_text(encoding="utf-8").strip():
-        return {"file": p.name, "source": "file",
-                "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
-    return {"file": p.name, "source": "built-in default", "sha256": sha256_text(used_text)}
+    return {"file": p.name, "source": "file",
+            "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
 
 
 def git_info() -> Dict[str, Any]:

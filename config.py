@@ -59,10 +59,12 @@ class Config:
     REQUEST_TIMEOUT = _safe_int.__func__(os.getenv("REQUEST_TIMEOUT"), 30)
 
     # File Paths
-    PROMPTS_DIR = os.getenv("PROMPTS_DIR", ".")
-    GM_PROMPT_FILE = os.getenv("GM_PROMPT_FILE", "gm_prompt.txt")
-    PLAYER_PROMPT_FILE = os.getenv("PLAYER_PROMPT_FILE", "rp_prompt.txt")
-    FINAL_STEP_PROMPT_FILE = os.getenv("FINAL_STEP_PROMPT_FILE", "final_step_prompt.txt")
+    # Prompts are always read from the prompts/ folder next to the code,
+    # wherever the app is started from. This cannot be changed in .env.
+    PROMPTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts")
+    GM_PROMPT_FILE = "gm_prompt.txt"
+    PLAYER_PROMPT_FILE = "rp_prompt.txt"
+    FINAL_STEP_PROMPT_FILE = "final_step_prompt.txt"
     CHAT_LOG_DIR = os.getenv("CHAT_LOG_DIR", "chat_logs")
 
     # Ollama: comma-separated model override (leave empty to auto-detect from Ollama API)

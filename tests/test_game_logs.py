@@ -5,7 +5,9 @@ from unittest import mock
 
 import requests
 
+from config import Config
 from game_logic import setup_hint
+from prompts import PromptManager
 from session_log import close_unfinished
 from sessions import ModelSettings, create_game, gm_settings, player_settings
 from tests.helpers import SCENE, FakeModelTest, is_player
@@ -217,7 +219,7 @@ class LogTests(GameTest):
         self.assertEqual(log["final_step_override"]["max_tokens"], 400)
         self.assertEqual((log["batch_id"], log["num_steps"], log["steps_completed"],
                           log["end_reason"]), ("exp-1", 3, 3, "max_steps"))
-        with open("gm_prompt.txt", "rb") as f:
+        with open(PromptManager.path(Config.GM_PROMPT_FILE), "rb") as f:
             self.assertEqual(log["prompts"]["gm"]["sha256"], hashlib.sha256(f.read()).hexdigest())
         self.assertEqual(set(log["prompts"]), {"gm", "player", "final_step"})
         system = [t["text"] for t in log["turns"] if t["role"] == "System"]
