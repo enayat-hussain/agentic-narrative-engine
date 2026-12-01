@@ -104,6 +104,7 @@ These stay the same for every game until you change `.env` and restart the app, 
 AI_TEMPERATURE=0.7        # Game Master temperature
 PLAYER_TEMPERATURE=0.2    # Player temperature
 AI_MAX_TOKENS=1000        # Game Master token limit
+# AI_TOP_P=0.9            # top-p of both models; see below
 PLAYER_MAX_TOKENS=16      # Player token limit
 DEFAULT_DELAY=3           # seconds between auto-play steps
 # Only for a non-standard address; one variable per provider
@@ -111,6 +112,8 @@ DEFAULT_DELAY=3           # seconds between auto-play steps
 # OLLAMA_API_URL=http://localhost:11434/v1/chat/completions
 # LMSTUDIO_API_URL=http://localhost:1234/v1/chat/completions
 ```
+**Top-p.** `AI_TOP_P` limits each reply to the most likely words (0.0-1.0). When set, it applies to the Game Master and the Player, except on the Game Master's final step and on Claude models, where it is not sent. When it is not set, Ollama uses 1.0 and cloud providers use their own default. To compare games, use the same value for all of them: add `AI_TOP_P=0.9` to `.env` to match runs made with 0.9. The `.json` log records the value; the `.txt` header does not.
+
 `OPENAI_API_URL`, `ANTHROPIC_API_URL`, `GEMINI_API_URL`, `DEEPSEEK_API_URL` and `GROQ_API_URL` work the same way. The custom provider needs `CUSTOM_API_URL`. A series of several auto-play games gets a batch ID automatically.
 
 ### Controls
@@ -230,6 +233,7 @@ agentic-narrative-engine/
 | `PLAYER_PROMPT_FILE`| `rp_prompt.txt`  | Filename for Player prompt                                    |
 | `AI_TEMPERATURE`    | `0.7`            | Default GM temperature (0.0–2.0)                              |
 | `AI_MAX_TOKENS`     | `1000`           | Maximum tokens per GM response                                |
+| `AI_TOP_P`          | *(not set)*      | Top-p of both models (0.0–1.0)                                |
 
 ### Custom Prompts
 
