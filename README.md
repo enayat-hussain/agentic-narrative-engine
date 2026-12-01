@@ -1,4 +1,4 @@
-# AI RPG Adventure Game
+# Agentic Narrative Engine
 
 An interactive text adventure played by **two language models**: a Game Master that tells the story and a Player that makes every choice.
 
@@ -70,11 +70,9 @@ You need Python and **one** of these: [Ollama](https://ollama.com/download) with
    ollama pull qwen2.5:1.5b
    ```
 
-4. **For cloud models**, either paste the key into the app, or create a file named `.env` in the project folder (it is not part of the repository):
-   ```env
-   OPENAI_API_KEY=your_openai_key_here
-   ANTHROPIC_API_KEY=your_anthropic_key_here
-   GROQ_API_KEY=your_groq_key_here
+4. **For cloud models**, either paste the key into the app, or create your `.env` from the template and fill in the key(s) you need:
+   ```bash
+   cp .env.example .env             # Windows: copy .env.example .env
    ```
 
 5. **Run the application**
@@ -168,7 +166,7 @@ No real API is called.
 ## Project Structure
 
 ```
-roleplay-chatbot/
+agentic-narrative-engine/
 ├── app.py                # Main Flask application
 ├── chatbot.py            # Universal AI client with auto-detection of LLMs
 ├── game_logic.py         # The two-model game loop and the .txt log
@@ -190,13 +188,14 @@ roleplay-chatbot/
 │       └── app.js        # Frontend JavaScript (streaming, interactions)
 │
 ├── requirements.txt      # Python dependencies
-├── .env                  # Environment variables (edit this)
+├── .env.example          # Template for your .env (copy it; never commit .env)
 │
 ├── gm_prompt.txt         # System prompt of the Game Master
 ├── rp_prompt.txt         # System prompt of the Player
 │
 ├── chat_logs/            # Game logs (.txt and .json)
 │
+├── LICENSE               # MIT License
 └── README.md             # Project documentation
 ```
 
