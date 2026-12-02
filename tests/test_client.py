@@ -71,10 +71,24 @@ class PayloadTests(FakeModelTest):
         "".join(client.chat_streaming([{"role": "user", "content": "FINAL STEP"}]))
         sent = self.models.requests[-1]["payload"]
         self.assertFalse(sent["stream"])
-        self.assertEqual((sent["options"]["num_predict"], sent["options"]["temperature"]), (400, 0.5))
+        self.assertEqual((sent["options"]["num_predict"], sent["options"]["temperature"]), (1024, 0.5))
         override = client.last_call["final_step_override"]
         self.assertEqual((override["max_tokens"], override["temperature"], override["streamed"]),
-                         (400, 0.5, False))
+                         (1024, 0.5, False))
+
+    def test_final_step_turns_thinking_off_for_ollama_only(self):
+        client = create_client("Ollama (Local)", "gm-a")
+        self.assertNotIn("think", client._build_payload([]))
+        client.is_final_step = True
+        self.assertIs(client._build_payload([])["think"], False)
+
+    def test_truncated_empty_reply_names_the_token_limit(self):
+        self.models.reply = lambda m, p: ""
+        client = create_client("Ollama (Local)", "gm-a")
+        client.is_final_step = True
+        client.last_call = {}
+        text = client.chat([{"role": "user", "content": "x"}])
+        self.assertTrue(text.startswith("Error:"))
 
     def test_other_providers_are_unchanged(self):
         client = create_client("Groq", "some-model", api_key="k" * 20)

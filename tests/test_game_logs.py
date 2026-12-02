@@ -72,7 +72,7 @@ class SettingsTests(GameTest):
         sent = [(is_player(r["payload"]), r["payload"]["options"]["num_predict"],
                  r["payload"]["stream"]) for r in calls]
         self.assertEqual(sent[:3], [(False, 1000, True), (True, 16, False), (False, 1000, True)])
-        self.assertEqual(sent[-1], (False, 400, False))  # the GM's final step
+        self.assertEqual(sent[-1], (False, 1024, False))  # the GM's final step
 
 
 class UnfinishedAndHelpTests(GameTest):
@@ -216,7 +216,7 @@ class LogTests(GameTest):
         self.assertEqual((log["player_model"]["temperature"], log["player_model"]["max_tokens"]),
                          (0.2, 16))
         self.assertEqual((log["gm"]["num_ctx"], log["gm"]["num_ctx_loaded"]), (16384, 16384))
-        self.assertEqual(log["final_step_override"]["max_tokens"], 400)
+        self.assertEqual(log["final_step_override"]["max_tokens"], 1024)
         self.assertEqual((log["batch_id"], log["num_steps"], log["steps_completed"],
                           log["end_reason"]), ("exp-1", 3, 3, "max_steps"))
         with open(PromptManager.path(Config.GM_PROMPT_FILE), "rb") as f:

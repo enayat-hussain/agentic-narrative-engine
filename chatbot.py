@@ -28,7 +28,7 @@ def ollama_url(api_url: str, endpoint: str) -> str:
 class ChatClient:
     """Universal chat client that auto-detects and adapts to any API provider"""
 
-    FINAL_STEP_SETTINGS = {"max_tokens": 400, "temperature": 0.5}
+    FINAL_STEP_SETTINGS = {"max_tokens": 1024, "temperature": 0.5}  # room for a thinking model to finish
     fixed_sampling = False   # the model rejects temperature and top_p
     token_floor = 0          # smallest token limit for a model that thinks before answering
 
@@ -381,7 +381,10 @@ class ChatClient:
         }
         if settings.get("max_tokens") is not None:
             options["num_predict"] = settings["max_tokens"]
-        return {"model": self.model, "messages": messages, "stream": stream, "options": options}
+        payload = {"model": self.model, "messages": messages, "stream": stream, "options": options}
+        if self.is_final_step:
+            payload["think"] = False   # a short ending must not spend its tokens on hidden thinking
+        return payload
 
     # ---- record of each request ----------------------------------------
 
@@ -628,6 +631,13 @@ class ChatClient:
                 logger.info(f"Streaming request successful: HTTP {response.status_code}")
             except requests.exceptions.RequestException as e:
                 logger.error(f"Streaming request exception: {e}")
+                status = getattr(getattr(e, "response", None), "status_code", None)
+                if status is not None and 400 <= status < 500 and status != 429:
+                    # The server understood and refused (bad key, bad model): resending cannot help
+                    message = f"Error: HTTP {status}"
+                    yield self._app_text(message, error=self._describe_error(e))
+                    self._finish_call()
+                    return
                 logger.info("Falling back to non-streaming approach")
                 payload["stream"] = False
                 self.last_call["streamed"] = False
@@ -639,7 +649,7 @@ class ChatClient:
                     logger.info(f"Fallback request successful: HTTP {response.status_code}")
                 except Exception as fallback_error:
                     logger.error(f"Fallback request also failed: {fallback_error}")
-                    yield self._app_text(f"Error: Both streaming and non-streaming requests failed",
+                    yield self._app_text("Error: Both streaming and non-streaming requests failed",
                                          error=self._describe_error(fallback_error))
                     self._finish_call()
                     return
@@ -671,6 +681,10 @@ class ChatClient:
                     self._record_response(result)
                     if self.is_ollama():
                         content = (result.get("message") or {}).get("content", "")
+                    elif self._detected_provider == "anthropic":
+                        content = "".join(
+                            block.get("text", "") for block in result.get("content") or []
+                            if isinstance(block, dict) and block.get("type") == "text")
                     else:
                         content = (
                             result.get("choices", [{}])[0]
@@ -884,6 +898,10 @@ class ChatClient:
                     continue
 
             logger.error(f"Could not extract content from response: {result}")
+            if self.last_call.get("finish_reason") == "length":
+                return self._failed(
+                    "Error: the model used up its token limit without writing a reply "
+                    "(a thinking model? raise the limit)")
             return self._failed("Error: Could not extract content from response")
 
         except Exception as e:

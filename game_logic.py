@@ -11,8 +11,7 @@ from session_log import (Redactor, SessionLog, file_info, git_info, now_iso,
 from datetime import datetime
 import logging
 
-# Set up logging
-logging.basicConfig(level=logging.INFO)
+# Logging is configured once, in chatbot.py
 logger = logging.getLogger(__name__)
 
 START_MESSAGE = "Begin."
@@ -437,7 +436,7 @@ class GameState:
                 return
             step = self.step_count + 1
 
-            last_scene = next(text for who, text in reversed(self.conversation) if who == "GM")
+            last_scene = next((text for who, text in reversed(self.conversation) if who == "GM"), "")
             try:
                 decision = self.player.choose(last_scene)
             except PlayerFailed as e:
